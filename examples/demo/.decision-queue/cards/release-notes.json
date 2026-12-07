@@ -1,0 +1,72 @@
+{
+ "add_line": 4,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [],
+ "conflict": null,
+ "context": {
+  "checked": [
+   {
+    "at": "2026-12-07T05:11:02+00:00",
+    "fact": "the draft lists all 6 merged changes",
+    "how": "compared with the 2.8 milestone"
+   }
+  ],
+  "quote": {
+   "link": "chat://team/release-notes",
+   "text": "Can someone post the 2.8 release notes in the announcements channel?"
+  },
+  "unknown": []
+ },
+ "context_updated": null,
+ "handoff_at": null,
+ "hashes": {
+  "hold": "26df4096e832e5fce48f6c9676bd9d734895df72c6505a4e875e95e10c147864",
+  "post": "f24d45e47b963261c51a598765479989e74eb313458e4f4aa06739471b1b3b17"
+ },
+ "history": [],
+ "id": "release-notes",
+ "kind": "post",
+ "notes": [],
+ "options": [
+  {
+   "effect": "posts the drafted notes in the announcements channel",
+   "key": "post",
+   "label": "Post as drafted",
+   "recommended": true
+  },
+  {
+   "effect": "keeps the draft and posts after the docs update",
+   "key": "hold",
+   "label": "Hold until the docs ship"
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": null,
+ "risk": "external",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T04:19:01+00:00",
+  "in": 3,
+  "via": "watch",
+  "where": "chat://team/release-notes",
+  "who": "support lead"
+ },
+ "status": "waiting",
+ "submit": null,
+ "submits": [],
+ "target": {
+  "key": "demo#release-notes",
+  "observed": "demo",
+  "value": "Post the 2.8 release notes"
+ },
+ "thread": [],
+ "title": "Post the 2.8 release notes",
+ "waiting": {
+  "since": "2026-12-07T04:19:01+00:00",
+  "who": "support lead"
+ },
+ "why_now": "Support is answering questions about the new export button"
+}

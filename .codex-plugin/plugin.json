@@ -1,0 +1,28 @@
+{
+  "name": "decision-queue",
+  "version": "0.4.0",
+  "description": "A hub agent gathers the decisions only a person can make from many sessions and sources into one queue, shows them one card at a time in order, and on each submit runs that card's one target or forwards it to the session that owns it. Comes with an Orca sidebar panel.",
+  "author": {
+    "name": "pghoya2956",
+    "url": "https://github.com/pghoya2956"
+  },
+  "homepage": "https://github.com/pghoya2956/decision-queue",
+  "repository": "https://github.com/pghoya2956/decision-queue",
+  "license": "MIT",
+  "keywords": ["decision-queue", "human-in-the-loop", "agents", "hub", "orca", "approvals", "triage"],
+  "interface": {
+    "displayName": "Decision Queue",
+    "shortDescription": "One card at a time for the decisions only you can make",
+    "longDescription": "The decision-queue skill turns a hub session into a queue keeper. Requests from sessions, watchers and people become cards with evidence, options and a hash per option. The queue tool orders them (pinned, due soon, person waiting, session blocked, reopened, oldest), the hub shows one card per turn or you answer in the Orca panel, and each submit runs exactly that card's target or forwards it to the owning session. Repeated choices can become rules, so the queue shrinks over time.",
+    "developerName": "pghoya2956",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/pghoya2956/decision-queue",
+    "defaultPrompt": [
+      "Open the decision queue",
+      "Give me the pending decisions one at a time",
+      "Too many decisions, queue them in order"
+    ],
+    "brandColor": "#7C3AED"
+  }
+}

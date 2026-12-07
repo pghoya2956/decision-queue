@@ -1,0 +1,17 @@
+{
+  "name": "decision-queue",
+  "owner": {
+    "name": "pghoya2956",
+    "url": "https://github.com/pghoya2956"
+  },
+  "metadata": {
+    "description": "The decision-queue skill for Claude Code and Codex, with its Orca panel."
+  },
+  "plugins": [
+    {
+      "name": "decision-queue",
+      "source": "./",
+      "description": "Queue the decisions only a person can make, show them one card at a time in order, and run or forward each submit."
+    }
+  ]
+}

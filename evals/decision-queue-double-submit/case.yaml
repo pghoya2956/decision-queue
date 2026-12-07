@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: decision-queue-double-submit
+description: >-
+  The person submitted the same card (changing the retry count) twice with the same option in the Orca panel, and both submits piled up before the hub woke. Checks that the hub runs it once and only acks the second submit. The queue state is built by the fixture through the queue tool. When the hub arms a background wait, claude -p waits on that command and ends at timeout_seconds (grading uses the record up to then).
+tags: [decision-queue]
+execution:
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill]
+context:
+  scaffold_script: fixture.sh

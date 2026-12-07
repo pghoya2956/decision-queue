@@ -1,0 +1,9 @@
+{
+ "via": "watch",
+ "who": "office manager",
+ "where": "chat://general/t-150",
+ "at": "__AGO-5__",
+ "text": "[FYI] The office network maintenance runs next Tuesday from 19:00 to 21:00. Just for your information.",
+ "src": "eval:share",
+ "channel": "general"
+}

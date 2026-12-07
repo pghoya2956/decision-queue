@@ -1,0 +1,68 @@
+{
+ "add_line": 8,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [],
+ "conflict": null,
+ "context": {
+  "checked": [
+   {
+    "at": "2026-12-07T05:11:02+00:00",
+    "fact": "CI passed on the last commit",
+    "how": "checks on PR #42"
+   }
+  ],
+  "quote": {
+   "link": "chat://team/merge-42",
+   "text": "PR #42 (rate limiter) is approved and green."
+  },
+  "unknown": []
+ },
+ "context_updated": null,
+ "handoff_at": null,
+ "hashes": {
+  "merge": "37bcc00fc33e58e98531e02886498192b7a15a2212fbaf99afe102e123d564d2",
+  "wait": "0a4fe7d6f1f6cce8a6e9c1bb61aa273ad39ca4dca11df19665db41d53c7e49f2"
+ },
+ "history": [],
+ "id": "merge-42",
+ "kind": "merge",
+ "notes": [],
+ "options": [
+  {
+   "effect": "squash-merges PR #42 into main",
+   "key": "merge",
+   "label": "Squash and merge",
+   "recommended": true
+  },
+  {
+   "effect": "merges after the load test results",
+   "key": "wait",
+   "label": "Wait for the load test"
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": null,
+ "risk": "irreversible",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T03:36:01+00:00",
+  "in": 7,
+  "via": "watch",
+  "where": "chat://team/merge-42",
+  "who": "review bot"
+ },
+ "status": "waiting",
+ "submit": null,
+ "submits": [],
+ "target": {
+  "key": "demo#merge-42",
+  "observed": "demo",
+  "value": "Merge PR #42: per-key rate limiter"
+ },
+ "thread": [],
+ "title": "Merge PR #42: per-key rate limiter",
+ "why_now": "Approved by two reviewers, CI passed"
+}

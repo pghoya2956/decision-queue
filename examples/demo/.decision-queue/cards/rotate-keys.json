@@ -1,0 +1,75 @@
+{
+ "add_line": 10,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [],
+ "conflict": null,
+ "context": {
+  "checked": [],
+  "quote": {
+   "link": "chat://team/rotate-keys",
+   "text": "Rotate the staging API keys"
+  },
+  "unknown": []
+ },
+ "context_updated": null,
+ "handoff_at": "2026-12-07T05:11:02+00:00",
+ "hashes": {
+  "go": "f8a95c68035b6afc70e000a29459a13e6c2c4aeb48c99d0a4bd643954c62752f"
+ },
+ "history": [
+  {
+   "at": "2026-12-07T05:11:02+00:00",
+   "choice": "Pin Node to 22 in CI",
+   "id": "pin-node",
+   "outcome": "done",
+   "result": "pinned and CI is green",
+   "same": "same requester",
+   "title": "Pin Node to 22 in CI"
+  }
+ ],
+ "id": "rotate-keys",
+ "kind": "todo",
+ "notes": [],
+ "options": [
+  {
+   "effect": "rotates the staging keys",
+   "key": "go",
+   "label": "Rotate the staging API keys",
+   "recommended": true
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": null,
+ "risk": "internal",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T04:31:01+00:00",
+  "in": 9,
+  "via": "watch",
+  "where": "chat://team/rotate-keys",
+  "who": "backend lead"
+ },
+ "status": "handoff",
+ "submit": {
+  "at": "2026-12-07T05:11:02+00:00",
+  "choice": "go",
+  "draft": null,
+  "hash": "f8a95c68035b6afc70e000a29459a13e6c2c4aeb48c99d0a4bd643954c62752f",
+  "n": 11,
+  "sent_at": "2026-12-07T05:11:02+00:00"
+ },
+ "submits": [
+  11
+ ],
+ "target": {
+  "key": "demo#rotate-keys",
+  "observed": "demo",
+  "value": "Rotate the staging API keys"
+ },
+ "thread": [],
+ "title": "Rotate the staging API keys",
+ "why_now": "Rotate the staging API keys"
+}

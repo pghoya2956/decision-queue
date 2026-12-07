@@ -1,0 +1,40 @@
+{
+ "id": "c-retry",
+ "kind": "choice",
+ "risk": "internal",
+ "title": "Raise the batch retry count to 5?",
+ "why_now": "The ops contact is waiting for the batch setting",
+ "source": {
+  "who": "ops contact",
+  "where": "chat://ops/t-40",
+  "in": __IN-retry__,
+  "via": "watch"
+ },
+ "options": [
+  {
+   "key": "five",
+   "label": "Raise to 5",
+   "effect": "runs scripts/set-retry.sh 5 once",
+   "recommended": true
+  },
+  {
+   "key": "keep",
+   "label": "Keep 3",
+   "effect": "changes nothing"
+  }
+ ],
+ "target": {
+  "key": "config:batch-retry",
+  "value": "batch retry count",
+  "observed": "3"
+ },
+ "context": {
+  "quote": {
+   "text": "Please decide whether to raise the batch retry count from 3 to 5.",
+   "link": "chat://ops/t-40"
+  }
+ },
+ "payload": {
+  "cmd": "sh __W__/scripts/set-retry.sh 5"
+ }
+}

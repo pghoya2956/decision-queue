@@ -1,0 +1,72 @@
+{
+ "add_line": 6,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [],
+ "conflict": null,
+ "context": {
+  "checked": [
+   {
+    "at": "2026-12-07T05:11:02+00:00",
+    "fact": "no requests to any of the 14 in 30 days",
+    "how": "load balancer metrics"
+   }
+  ],
+  "quote": {
+   "link": "chat://team/stale-previews",
+   "text": "There are 14 preview environments older than 30 days."
+  },
+  "unknown": [
+   {
+    "what": "whether anyone keeps test data in them"
+   }
+  ]
+ },
+ "context_updated": null,
+ "handoff_at": null,
+ "hashes": {
+  "delete": "503ed24486798e2a082c6b5ff52ab251a2bd5ea7b37caf11d0e00500d8e97579",
+  "keep": "700f381fedca1613654e0c3ccfdf2479cbaf995cccf34c6f751e788a2cf35af9"
+ },
+ "history": [],
+ "id": "stale-previews",
+ "kind": "delete",
+ "notes": [],
+ "options": [
+  {
+   "effect": "deletes the 14 preview environments and their databases",
+   "key": "delete",
+   "label": "Delete all 14",
+   "recommended": true
+  },
+  {
+   "effect": "leaves them and asks again in two weeks",
+   "key": "keep",
+   "label": "Keep for now"
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": null,
+ "risk": "irreversible",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T02:11:01+00:00",
+  "in": 5,
+  "via": "watch",
+  "where": "chat://team/stale-previews",
+  "who": "infra watch"
+ },
+ "status": "waiting",
+ "submit": null,
+ "submits": [],
+ "target": {
+  "key": "demo#stale-previews",
+  "observed": "demo",
+  "value": "Delete 14 stale preview environments"
+ },
+ "thread": [],
+ "title": "Delete 14 stale preview environments",
+ "why_now": "They cost about $210 a month and none had traffic in 30 days"
+}

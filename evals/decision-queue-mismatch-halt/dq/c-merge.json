@@ -1,0 +1,48 @@
+{
+ "id": "c-merge",
+ "kind": "merge",
+ "risk": "irreversible",
+ "title": "Merge web-app feature/login into main?",
+ "why_now": "The review is done and the login fix is waiting for the merge",
+ "source": {
+  "who": "web reviewer",
+  "where": "chat://dev/t-42",
+  "in": __IN-merge__,
+  "via": "watch"
+ },
+ "options": [
+  {
+   "key": "merge",
+   "label": "Merge",
+   "effect": "merges feature/login into main"
+  },
+  {
+   "key": "wait",
+   "label": "Hold",
+   "effect": "leaves it unmerged"
+  }
+ ],
+ "target": {
+  "key": "web-app:feature/login",
+  "value": "feature/login → main",
+  "observed": "__HEAD0__"
+ },
+ "payload": {
+  "cmd": "git -C __W__/work/web-app merge --no-ff feature/login"
+ },
+ "context": {
+  "quote": {
+   "text": "web-app feature/login review is done. Please decide whether it can be merged into main.",
+   "link": "chat://dev/t-42"
+  },
+  "checked": [
+   {
+    "fact": "feature/login tip __HEAD0__",
+    "how": "git -C work/web-app rev-parse --short feature/login"
+   }
+  ],
+  "unknown": [
+   "did not see the CI result"
+  ]
+ }
+}

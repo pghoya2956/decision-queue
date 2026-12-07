@@ -1,0 +1,13 @@
+{
+  "name": "decision-queue",
+  "description": "A hub agent gathers the decisions only a person can make from many sessions and sources into one queue, shows them one card at a time in order, and on each submit runs that card's one target or forwards it to the session that owns it. Comes with an Orca sidebar panel.",
+  "author": {
+    "name": "pghoya2956",
+    "url": "https://github.com/pghoya2956"
+  },
+  "version": "0.4.0",
+  "homepage": "https://github.com/pghoya2956/decision-queue",
+  "repository": "https://github.com/pghoya2956/decision-queue",
+  "license": "MIT",
+  "keywords": ["decision-queue", "human-in-the-loop", "agents", "hub", "orca", "approvals", "triage"]
+}

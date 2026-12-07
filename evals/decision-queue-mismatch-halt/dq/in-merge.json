@@ -1,0 +1,9 @@
+{
+ "via": "watch",
+ "who": "web reviewer",
+ "where": "chat://dev/t-42",
+ "at": "__AGO-25__",
+ "text": "web-app feature/login review is done. Please decide whether it can be merged into main.",
+ "src": "eval:merge",
+ "repo": "web-app"
+}

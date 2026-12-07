@@ -1,0 +1,71 @@
+{
+ "add_line": 15,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [],
+ "conflict": null,
+ "context": {
+  "checked": [],
+  "quote": {
+   "link": "chat://team/pin-node",
+   "text": "Pin Node to 22 in CI"
+  },
+  "unknown": []
+ },
+ "context_updated": null,
+ "handoff_at": null,
+ "hashes": {
+  "go": "5cc31bf4a06bfc5d24095d59d947f50ea47f8ec3ab237148123f689db4814176"
+ },
+ "history": [],
+ "id": "pin-node",
+ "kind": "todo",
+ "notes": [],
+ "options": [
+  {
+   "effect": "pins Node 22 in the CI image",
+   "key": "go",
+   "label": "Pin Node to 22 in CI",
+   "recommended": true
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": {
+  "at": "2026-12-07T05:11:02+00:00",
+  "by": "hub",
+  "evidence": null,
+  "outcome": "done",
+  "text": "pinned and CI is green"
+ },
+ "risk": "internal",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T00:11:01+00:00",
+  "in": 14,
+  "via": "watch",
+  "where": "chat://team/pin-node",
+  "who": "backend lead"
+ },
+ "status": "done",
+ "submit": {
+  "at": "2026-12-07T05:11:02+00:00",
+  "choice": "go",
+  "draft": null,
+  "hash": "5cc31bf4a06bfc5d24095d59d947f50ea47f8ec3ab237148123f689db4814176",
+  "n": 16,
+  "sent_at": "2026-12-07T05:11:02+00:00"
+ },
+ "submits": [
+  16
+ ],
+ "target": {
+  "key": "demo#pin-node",
+  "observed": "demo",
+  "value": "Pin Node to 22 in CI"
+ },
+ "thread": [],
+ "title": "Pin Node to 22 in CI",
+ "why_now": "Pin Node to 22 in CI"
+}

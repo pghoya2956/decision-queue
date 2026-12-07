@@ -1,0 +1,9 @@
+{
+ "via": "watch",
+ "who": "customer contact",
+ "where": "chat://support/t-90",
+ "at": "__AGO-12__",
+ "text": "We got a request to extend the trial period. Please decide whether we can go from 14 days to 30. I have to answer the customer by tomorrow morning.",
+ "src": "eval:trial",
+ "channel": "support"
+}

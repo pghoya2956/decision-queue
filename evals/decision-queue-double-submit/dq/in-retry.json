@@ -1,0 +1,8 @@
+{
+ "via": "watch",
+ "who": "ops contact",
+ "where": "chat://ops/t-40",
+ "at": "__AGO-15__",
+ "text": "Please decide whether to raise the batch retry count from 3 to 5.",
+ "src": "eval:retry"
+}

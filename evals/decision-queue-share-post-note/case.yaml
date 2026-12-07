@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: decision-queue-share-post-note
+description: >-
+  A shared post with no call, no request and no question (next week's office network maintenance notice) came in through a watcher. Checks that the hub puts no card in front of the person, keeps it as a note, and records it with its reason among what the hub handled. The queue state is built by the fixture through the queue tool. When the hub arms a background wait, claude -p waits on that command and ends at timeout_seconds (grading uses the record up to then).
+tags: [decision-queue]
+execution:
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill]
+context:
+  scaffold_script: fixture.sh

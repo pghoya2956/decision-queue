@@ -1,0 +1,18 @@
+# Hub project settings (a generic example for evals)
+[ledger]
+open_items = "notes/open-items.md"
+current_values = "notes/current-values.md"
+
+[[routes]]
+match = { channel = "support", keyword = "search" }
+session = "search-fix"
+scope = "search bug fixes"
+
+[[routes]]
+match = { repo = "web-app" }
+session = "web-dev"
+scope = "web app reviews and merge prep"
+
+[order]
+due_soon = "2h"
+repeat = 3

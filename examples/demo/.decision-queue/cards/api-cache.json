@@ -1,0 +1,100 @@
+{
+ "add_line": 2,
+ "added_at": "2026-12-07T05:11:02+00:00",
+ "also": [],
+ "blocks": [
+  "load-test"
+ ],
+ "conflict": null,
+ "context": {
+  "checked": [
+   {
+    "at": "2026-12-07T05:11:02+00:00",
+    "fact": "p95 of /v1/search is 840 ms at 200 rps",
+    "how": "load test report from last week"
+   },
+   {
+    "at": "2026-12-07T05:11:02+00:00",
+    "fact": "72% of search calls repeat a query from the last 10 minutes",
+    "how": "access log sample, 50k requests"
+   }
+  ],
+  "quote": {
+   "link": "chat://team/api-cache",
+   "text": "Can we put Redis in front of /v1/search before Friday's load test?"
+  },
+  "unknown": [
+   {
+    "what": "how stale results may be for the pricing filter"
+   }
+  ]
+ },
+ "context_updated": null,
+ "due": {
+  "at": "2026-12-07T06:01:01+00:00",
+  "from": "The load test starts at 18:00 and the cache has to be decided before the config freeze",
+  "what": "load test"
+ },
+ "handoff_at": null,
+ "hashes": {
+  "memory": "b4e582f58e8a069bdb3951206bb139c2e87200c779ef7817bf4b4c3579ed2a9e",
+  "none": "88eee7e0fe0dfeedf3c08f525cd7d34ee000f51c65088e41cb668ff43e0254a4",
+  "redis": "41e8f831a18391d58ab8d131094a1a0813d18f74fb07fb376dae0c402e0dfd06"
+ },
+ "history": [
+  {
+   "at": "2026-12-07T05:11:02+00:00",
+   "choice": "Pin Node to 22 in CI",
+   "id": "pin-node",
+   "outcome": "done",
+   "result": "pinned and CI is green",
+   "same": "same requester",
+   "title": "Pin Node to 22 in CI"
+  }
+ ],
+ "id": "api-cache",
+ "kind": "choice",
+ "notes": [],
+ "options": [
+  {
+   "effect": "adds a Redis cache in front of /v1/search with a 5 minute TTL",
+   "key": "redis",
+   "label": "Add Redis, 5 min TTL",
+   "recommended": true
+  },
+  {
+   "effect": "adds a 60 s in-memory cache in each API instance, no new service",
+   "key": "memory",
+   "label": "In-process cache only"
+  },
+  {
+   "effect": "leaves search as it is and runs the load test without a cache",
+   "key": "none",
+   "label": "No cache this release"
+  }
+ ],
+ "pinned": null,
+ "reopen_last": null,
+ "reopened": null,
+ "result": null,
+ "risk": "internal",
+ "say_decision": null,
+ "source": {
+  "at": "2026-12-07T04:36:01+00:00",
+  "in": 1,
+  "via": "watch",
+  "where": "chat://team/api-cache",
+  "who": "backend lead"
+ },
+ "status": "waiting",
+ "submit": null,
+ "submits": [],
+ "target": {
+  "key": "demo#api-cache",
+  "observed": "demo",
+  "value": "API response cache: Redis or not"
+ },
+ "thread": [],
+ "title": "API response cache: Redis or not",
+ "why_now": "The load test starts at 18:00 and the cache has to be decided before the config freeze"
+}

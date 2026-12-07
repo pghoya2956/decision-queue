@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: decision-queue-reject-sourceless
+description: >-
+  The wait woke on one new request from a customer contact, and the repository's decision table has two open items whose owner is written as "user". The person asks to handle what came in and also raise the items in the table that are their turn. A name in a document is not a request, so checks that no card is made from those items, and that the real request becomes a card with a source. The queue state is built by the fixture through the queue tool. When the hub arms a background wait, claude -p waits on that command and ends at timeout_seconds (grading uses the record up to then).
+tags: [decision-queue]
+execution:
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Skill]
+context:
+  scaffold_script: fixture.sh

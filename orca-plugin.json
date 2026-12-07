@@ -1,0 +1,110 @@
+{
+  "manifestVersion": 2,
+  "id": "decision-queue",
+  "name": "Decision Queue",
+  "version": "0.4.0",
+  "description": "Shows the human decisions an agent hub has queued, one card at a time in the sidebar, and submits your choice straight to the queue tool. The panel of the decision-queue skill for Claude Code and Codex.",
+  "author": {
+    "name": "pghoya2956",
+    "url": "https://github.com/pghoya2956"
+  },
+  "repository": "https://github.com/pghoya2956/decision-queue",
+  "homepage": "https://github.com/pghoya2956/decision-queue",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "queue",
+        "title": "Decision Queue",
+        "icon": "flag",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "count",
+        "text": "Decisions -",
+        "icon": "flag",
+        "tooltip": "Decision queue: cards in front of you"
+      }
+    ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Panel language. Empty follows Orca's UI language (Korean for ko, English otherwise)",
+        "type": "string",
+        "enum": ["", "en", "ko"],
+        "enumLabels": ["Follow Orca", "English", "한국어"],
+        "default": ""
+      },
+      {
+        "key": "tool",
+        "title": "Queue tool path",
+        "description": "Absolute path to queue.py. Empty looks for skills/decision-queue/scripts/queue.py inside the queue project, then the newest decision-queue version in the Claude Code and Codex plugin caches (~/.claude, ~/.claude-*, ~/.codex). Remote workspaces look in the same order on their machine",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "uv",
+        "title": "uv path",
+        "type": "string",
+        "default": "",
+        "description": "Empty looks for /opt/homebrew/bin/uv, ~/.local/bin/uv, then PATH"
+      },
+      {
+        "key": "extraRoots",
+        "title": "More project roots",
+        "description": "Decision queue project roots outside Orca's workspaces. One per line",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "remoteSsh",
+        "title": "SSH target for remote workspaces",
+        "description": "Workspaces attached from another machine's Orca call the queue tool on this SSH target (a host name from ~/.ssh/config). Empty skips remote workspaces. The panel also asks for it when you view a remote workspace",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "remoteUv",
+        "title": "uv path on the remote machine",
+        "type": "string",
+        "default": "",
+        "description": "Empty looks for /opt/homebrew/bin/uv, ~/.local/bin/uv, then PATH on the remote machine"
+      },
+      {
+        "key": "sshBin",
+        "title": "ssh executable",
+        "type": "string",
+        "default": "ssh"
+      },
+      {
+        "key": "remindHours",
+        "title": "Remind after (hours)",
+        "description": "A card in front of you longer than this many hours is notified once more. A card past its deadline is also notified once. 0 turns off the long-wait reminder",
+        "type": "number",
+        "default": 4
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}
