@@ -1,6 +1,6 @@
 {
   "name": "decision-queue",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A hub agent gathers the decisions only a person can make from many sessions and sources into one queue, shows them one card at a time in order, and on each submit runs that card's one target or forwards it to the session that owns it. Comes with an Orca sidebar panel.",
   "author": {
     "name": "pghoya2956",

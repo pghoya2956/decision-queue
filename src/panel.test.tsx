@@ -229,7 +229,8 @@ function twoQueues(ctx: { id: string }, extra: any[] = []) {
     results: { 'workspace.readContext': () => ({ workspaceId: ctx.id, branch: 'b', displayName: ctx.id, terminals: [] }) },
     requests: {
       'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2'), ...extra], sessions: [], focusProject: projectOf[input?.focus] ?? '' }),
-      'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : V('/b', 'API card'))
+      'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : V('/b', 'API card')),
+      'dq.submit': () => ({ ok: true, message: 'Sent.' })
     }
   })
 }
@@ -247,19 +248,104 @@ test('a queue picked under Other projects stays picked after the panel reopens',
   assert.ok(again.find({ type: 'ListItem', label: 'App card' }))
   assert.deepEqual(again.errors, [])
   await again.unmount()
+  // Going back is remembered too
+  const third = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(third.find({ type: 'ListItem', label: 'App card' }), third.summary().join(' | '))
+  assert.equal(third.find({ text: 'Back to the project in view' }), null)
+  await third.unmount()
 })
 
-test('the pick moves only when the workspace id changes to one that matches another queue', async () => {
-  const h = twoQueues({ id: 'w1' })
+const STALE_EN = "Orca isn't reporting the workspace you're viewing, so this is the queue you picked last."
+const STALE_KO = 'Orca 가 지금 보는 작업 공간을 알려 주지 않아 마지막에 고른 큐를 보입니다.'
+
+test('a focus change follows the workspace: its queue, or the no-queue screen, and forgets the pick', async () => {
+  const ctx = { id: 'w1' }
+  const h = twoQueues(ctx)
   const view = await mount(panel, { host: h, locale: 'en-US' })
   await view.press({ type: 'ListItem', label: 'api' })
-  // A workspace without a queue keeps the pick (paired hosts can report stale or unrelated ids)
-  await view.emit('workspace.changed', { context: { workspaceId: 'w3', branch: 'b', displayName: 'w3', terminals: [] } })
   assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
-  // A workspace whose project has a queue moves to it
-  await view.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'b', displayName: 'w1', terminals: [] } })
-  assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
-  await view.press({ text: 'Back to the project in view' }).catch(() => undefined)
+  // A workspace without a queue: the empty screen and the other projects, not the picked queue
+  ctx.id = 'w3'
+  await view.emit('workspace.changed', { context: { workspaceId: 'w3', branch: 'b', displayName: 'w3', terminals: [] } })
+  assert.ok(view.find({ type: 'EmptyState', label: 'This project has no decision queue' }), view.summary().join(' | '))
+  assert.ok(view.find({ type: 'ListItem', label: 'api' }))
+  assert.equal(view.find({ type: 'ListItem', label: 'API card' }), null)
+  await view.unmount()
+  // The pick is forgotten, so reopening on w3 stays on the empty screen
+  const again = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(again.find({ type: 'EmptyState', label: 'This project has no decision queue' }), again.summary().join(' | '))
+  // A workspace with a queue shows that queue
+  ctx.id = 'w2'
+  await again.emit('workspace.changed', { context: { workspaceId: 'w2', branch: 'b', displayName: 'w2', terminals: [] } })
+  assert.ok(again.find({ type: 'ListItem', label: 'API card' }), again.summary().join(' | '))
+  assert.equal(again.find({ text: STALE_EN }), null)
+  assert.deepEqual(again.errors, [])
+  await again.unmount()
+})
+
+test('while the focus id stays the same, the picked queue shows with a dim line saying why', async () => {
+  const ctx = { id: 'w1' }
+  const h = twoQueues(ctx)
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  assert.equal(view.find({ text: STALE_EN }), null)
+  await view.press({ type: 'ListItem', label: 'api' })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }))
+  assert.ok(view.find({ text: STALE_EN }), view.summary().join(' | '))
+  // An event without an id that reads back the same id is not a change
+  await view.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } as any })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+  // Reopening with the same (possibly stale) id keeps the pick and the line
+  const again = await mount(panel, { host: h, locale: 'ko-KR' })
+  assert.ok(again.find({ type: 'ListItem', label: 'API card' }), again.summary().join(' | '))
+  assert.ok(again.find({ text: STALE_KO }), again.summary().join(' | '))
+  // Picking the queue of the workspace in view drops the line
+  await again.press({ type: 'ListItem', label: 'app' })
+  assert.ok(again.find({ type: 'ListItem', label: 'App card' }))
+  assert.equal(again.find({ text: STALE_KO }), null)
+  await again.press({ type: 'ListItem', label: 'api' })
+  await again.unmount()
+  // Reopening on a different id than the panel last saw is a change: it follows the workspace
+  ctx.id = 'w3'
+  const moved = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(moved.find({ type: 'EmptyState', label: 'This project has no decision queue' }), moved.summary().join(' | '))
+  assert.deepEqual(moved.errors, [])
+  await moved.unmount()
+})
+
+test('a tip clears on the next action or a focus change', async () => {
+  const sent: any[] = []
+  const view = await mount(panel, { host: host(sent), locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'First card' })
+  await view.select({ label: 'Choice' }, 'b')
+  await view.press({ text: 'Submit' })
+  assert.ok(view.find({ text: /log line 57/ }))
+  // opening a card
+  await view.press({ text: 'Next card' })
+  assert.equal(view.find({ text: /log line 57/ }), null, view.summary().join(' | '))
+  // asking replaces it with its own answer
+  await view.select({ label: 'Choice' }, 'a')
+  await view.press({ text: 'Submit' })
+  await view.type({ label: 'Note to send with the submit' }, 'why?')
+  await view.press({ text: 'Ask only' })
+  assert.equal(view.find({ text: /log line 57/ }), null, view.summary().join(' | '))
+  assert.ok(view.find({ text: 'Question recorded.' }))
+  // a focus change
+  await view.emit('workspace.changed', { context: { workspaceId: 'w9', branch: 'b', displayName: 'w9', terminals: [] } })
+  assert.equal(view.find({ text: 'Question recorded.' }), null, view.summary().join(' | '))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a tip clears when a queue is picked', async () => {
+  const view = await mount(panel, { host: twoQueues({ id: 'w1' }), locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'App card' })
+  await view.select({ label: 'Choice' }, 'b')
+  await view.press({ text: 'Submit' })
+  await view.press({ text: 'Board' })
+  assert.ok(view.find({ text: 'Sent.' }), view.summary().join(' | '))
+  await view.press({ type: 'ListItem', label: 'api' })
+  assert.equal(view.find({ text: 'Sent.' }), null, view.summary().join(' | '))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -280,5 +366,55 @@ test('queues without an event log are left out of Other projects', async () => {
   const view = await mount(panel, { host: twoQueues({ id: 'w1' }, [Q('/c', 'web', 'p9', false)]), locale: 'en-US' })
   assert.ok(view.find({ type: 'ListItem', label: 'api' }), view.summary().join(' | '))
   assert.equal(view.find({ type: 'ListItem', label: 'web' }), null)
+  await view.unmount()
+})
+
+test('after a failed first read, an event with the id last seen is not a change', async () => {
+  let fail = true
+  const Q = (root: string, name: string, project: string) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog: true })
+  const h = mockHost({
+    storage: { pinnedQueue: '/b', lastFocus: 'w1' },
+    results: {
+      'workspace.readContext': () => {
+        if (fail) throw new Error('not yet')
+        return { workspaceId: 'w1', branch: 'b', displayName: 'w1', terminals: [] }
+      }
+    },
+    requests: {
+      'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2')], sessions: [], focusProject: input?.focus === 'w1' ? 'p1' : '' }),
+      'dq.view': (input: any) => ({ root: input.root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', input.root === '/a' ? 'App card' : 'API card')], others: [], listening: true, error: '' })
+    }
+  })
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  fail = false
+  await view.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'b', displayName: 'w1', terminals: [] } })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  assert.ok(view.find({ text: STALE_EN }), view.summary().join(' | '))
+  await view.unmount()
+})
+
+test('a tip from a submit that answers after a focus change does not show', async () => {
+  let answer: (v: { ok: boolean; message: string }) => void = () => undefined
+  const ctx = { id: 'w1' }
+  const view = await mount(panel, {
+    host: mockHost({
+      results: { 'workspace.readContext': () => ({ workspaceId: ctx.id, branch: 'b', displayName: ctx.id, terminals: [] }) },
+      requests: {
+        'dq.list': (input: any) => ({ queues: [{ root: '/a', name: 'app', project: 'p1', front: 1, working: 0, done: 0, listening: true, error: '', hasLog: true }], sessions: [], focusProject: input?.focus === 'w1' ? 'p1' : '' }),
+        'dq.view': () => ({ root: '/a', flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', 'App card')], others: [], listening: true, error: '' }),
+        'dq.submit': () => new Promise((r) => (answer = r))
+      }
+    }),
+    locale: 'en-US'
+  })
+  await view.press({ type: 'ListItem', label: 'App card' })
+  await view.select({ label: 'Choice' }, 'b')
+  const pressed = view.press({ text: 'Submit' })
+  ctx.id = 'w3'
+  setTimeout(() => answer({ ok: true, message: 'Late sent.' }), 20)
+  await view.emit('workspace.changed', { context: { workspaceId: 'w3', branch: 'b', displayName: 'w3', terminals: [] } })
+  await pressed
+  assert.equal(view.find({ text: 'Late sent.' }), null, view.summary().join(' | '))
   await view.unmount()
 })

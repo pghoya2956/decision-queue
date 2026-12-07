@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- The panel follows a focus change: when the workspace id in view really changes, it shows that workspace's queue, or "This project has no decision queue" with the other projects, and forgets the queue picked under Other projects. Before, a workspace without a queue kept the picked queue on screen without saying why.
+- While the workspace id stays the same (a paired Orca host may not report focus changes), the picked queue stays and a dim line says that Orca isn't reporting the workspace in view. The line is gone when the pick is the queue of the workspace in view.
+- The panel keeps the last workspace id it saw in its storage, so a host that reports the same stale id on every reopen does not count as a change, and a different id after reopening does.
+- A tip such as "Sent" clears on the next action (opening a card, picking a queue, submitting, asking) or a focus change.
+- The pick and the last workspace id are read from storage before focus events are handled, so an early focus event is not undone by the first read. An answer that arrives after a focus change does not leave its tip on the new workspace.
+
 ## 0.4.0
 
 The first public release. Decision Queue was developed inside a private plugin collection before; this repository is now its home.

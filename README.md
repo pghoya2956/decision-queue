@@ -23,7 +23,7 @@ Then ask your hub session to "open the decision queue". The skill creates `.agen
 The Orca panel is optional. Install it from a release tag, or from the folder Claude Code installed the plugin into (`~/.claude/plugins/cache/decision-queue/decision-queue/<version>`):
 
 ```bash
-orca plugin install https://github.com/pghoya2956/decision-queue/tree/v0.4.0
+orca plugin install https://github.com/pghoya2956/decision-queue/tree/v0.4.1
 ```
 
 Orca prints an approval fingerprint the first time, because the panel runs a worker (it reads workspaces, its own settings and shows notifications). Run the same command again with `--approve <fingerprint>` after reviewing it.
@@ -125,7 +125,7 @@ What the tool does guard against is a repository you open or a settings value yo
 
 ## Known limitations
 
-- When Orca is paired with another Orca to show remote workspaces, `workspace.readContext` and `workspace.changed` may not follow the workspace in view, and `workspace.changed` can arrive without a `workspaceId` ([stablyai/orca#47227](https://github.com/stablyai/orca/issues/47227), [stablyai/orca#48366](https://github.com/stablyai/orca/issues/48366)). The panel works around it: a queue you pick under Other projects is remembered (also across reopening the panel) and is replaced only when the workspace id really changes to one that matches another queue, and an event without an id makes the panel read the context again.
+- When Orca is paired with another Orca to show remote workspaces, `workspace.readContext` and `workspace.changed` may not follow the workspace in view, and `workspace.changed` can arrive without a `workspaceId` ([stablyai/orca#47227](https://github.com/stablyai/orca/issues/47227), [stablyai/orca#48366](https://github.com/stablyai/orca/issues/48366)). The panel works around it: a queue you pick under Other projects is remembered (also across reopening the panel) while the workspace id stays the same, with a dim line saying that Orca isn't reporting the workspace in view. When the id really changes, the panel follows that workspace: its queue, or the no-queue screen, and the pick is forgotten. An event without an id makes the panel read the context again.
 - The queue folder is local to the machine that holds it. Remote workspaces are read and written over SSH (the "SSH target for remote workspaces" setting).
 
 ## Contributing

@@ -52,18 +52,44 @@ const remoteSsh = atom('')
 const sshDraft = atom('')
 /**
  * The queue picked under Other projects, kept in the plugin's storage so it survives closing the panel.
- * Paired Orca hosts may not report focus changes, so the pick stays until the workspace id really changes to one
- * that matches another queue (or the person goes back to the project in view)
+ * Paired Orca hosts may not report focus changes, so the pick stays while the workspace id stays the same, and is
+ * dropped when the id really changes (or the person goes back to the project in view)
  */
 const pinned = atom('')
-/** The stored copy of the pick, read once when the panel opens. Kept apart from pinned so a late storage echo never overrides a newer pick */
-const savedPin = atom('pinnedQueue', '', { persist: 'storage' })
+/**
+ * The pick and the last workspace id are written to storage directly and read once when the panel opens. A
+ * persisted atom echoed an older write back over a newer one, so clearing the pick did not stick
+ */
+const PIN_KEY = 'pinnedQueue'
+const FOCUS_KEY = 'lastFocus'
+function store(key: string, value: string): void {
+  void host.call('storage.set', { key, value }).catch(() => undefined)
+}
+async function stored(key: string): Promise<string> {
+  const r = await host.call('storage.get', { key }).catch(() => null)
+  return typeof r?.value === 'string' ? r.value : ''
+}
 function pin(root: string): void {
   set(pinned, root)
-  set(savedPin, root)
+  store(PIN_KEY, root)
 }
+/**
+ * Records the workspace id in view, also in storage. A paired host can report the same stale id on every reopen,
+ * so only an id different from this one counts as a focus change, also across reopening the panel
+ */
+function seeFocus(id: string): void {
+  set(focus, id)
+  set(lastSeen, id)
+  store(FOCUS_KEY, id)
+}
+/** The workspace id last seen, here or (until the first read) from storage. A change is an id different from it */
+const lastSeen = atom('')
+/** Settles when the stored pick and last id are read. Focus events wait for it so a late read never undoes them */
+let ready: Promise<void> = Promise.resolve()
 /** The queue to show (decided from the two above) */
 const root = atom('')
+/** The queue that matches the workspace in view, if any */
+const focusRoot = atom('')
 const view = atom<QueueView | null>(null)
 /** The open card id. Empty shows the board */
 const open = atom('')
@@ -73,8 +99,7 @@ const question = atom('')
 const note = atom<{ ok: boolean; text: string } | null>(null)
 const busy = atom(false)
 
-/** focusMoved: the workspace id in view changed since the last list */
-async function loadList(focusMoved = false): Promise<void> {
+async function loadList(): Promise<void> {
   const r = await plugin.request('dq.list', { focus: read(focus), lang: curLang() })
   set(langSetting, r.language ?? '')
   set(queues, r.queues)
@@ -85,8 +110,7 @@ async function loadList(focusMoved = false): Promise<void> {
   set(remoteSsh, r.remoteSsh ?? '')
   const byFocus =
     r.queues.find((q) => r.focusRoot && q.root === r.focusRoot) ?? r.queues.find((q) => q.project && q.project === r.focusProject)
-  // A new workspace id that matches another queue replaces the pick. One that matches no queue keeps it
-  if (focusMoved && byFocus && byFocus.root !== read(pinned)) pin('')
+  set(focusRoot, byFocus?.root ?? '')
   const pick = r.queues.find((q) => q.root === read(pinned)) ?? byFocus
   if (pick?.root !== read(root)) set(open, '')
   set(root, pick?.root ?? '')
@@ -97,9 +121,28 @@ async function loadList(focusMoved = false): Promise<void> {
 async function onFocus(context: { workspaceId?: string } | null): Promise<void> {
   let id = context?.workspaceId ?? ''
   if (!id) id = (await host.call('workspace.readContext').catch(() => null))?.workspaceId ?? ''
-  if (!id || id === read(focus)) return
-  set(focus, id)
-  await loadList(true)
+  if (!id) return
+  await ready
+  if (id === read(lastSeen)) {
+    // The same id as before (say the first read failed): not a change, but now the panel knows it
+    if (id === read(focus)) return
+    seeFocus(id)
+  } else moveFocus(id)
+  await loadList()
+}
+
+/** The workspace id really changed: follow it, forget the pick and the last tip */
+function moveFocus(id: string): void {
+  seeFocus(id)
+  pin('')
+  set(note, null)
+}
+
+/** Picks a queue (empty goes back to the project in view). A new action clears the last tip */
+function pick(root: string): Promise<void> {
+  pin(root)
+  set(note, null)
+  return loadList()
 }
 
 async function loadView(): Promise<void> {
@@ -126,11 +169,14 @@ async function submit(): Promise<void> {
   const c = v?.cards.find((x) => x.id === read(open))
   const key = read(choice)
   if (!v || !c || !key) return
+  set(note, null)
   set(busy, true)
   try {
     const memo = read(question).trim()
+    const at = read(focus)
     const r = await plugin.request('dq.submit', { root: v.root, id: c.id, choice: key, hash: c.hashes[key] ?? '', ...(memo ? { note: memo } : {}), lang: curLang() })
-    set(note, { ok: r.ok, text: r.message })
+    // An answer that arrives after a focus change belongs to the workspace left behind
+    if (read(focus) === at) set(note, { ok: r.ok, text: r.message })
     if (r.ok) {
       set(choice, '')
       set(question, '')
@@ -146,10 +192,12 @@ async function ask(): Promise<void> {
   const c = v?.cards.find((x) => x.id === read(open))
   const q = read(question).trim()
   if (!v || !c || !q) return
+  set(note, null)
   set(busy, true)
   try {
+    const at = read(focus)
     const r = await plugin.request('dq.ask', { root: v.root, id: c.id, text: q, hashes: { ...c.hashes }, lang: curLang() })
-    set(note, { ok: r.ok, text: r.message })
+    if (read(focus) === at) set(note, { ok: r.ok, text: r.message })
     if (r.ok) set(question, '')
     await loadView()
   } finally {
@@ -173,13 +221,24 @@ async function saveSsh(): Promise<void> {
 
 // The panel loads afresh each time it opens (a components panel closes when hidden). setup reads the current workspace each time
 export function setup(ctx: PanelContext): void {
-  set(pinned, read(savedPin))
+  set(note, null)
   ctx.subscriptions.push(plugin.on('dq.changed', () => void loadList()))
   ctx.subscriptions.push(on('workspace.changed', (e) => void onFocus(e.context)))
-  void host
-    .call('workspace.readContext')
-    .then((c) => set(focus, c?.workspaceId ?? ''), () => undefined)
-    .finally(() => void loadList())
+  ready = (async () => {
+    const [saved, seen, c] = await Promise.all([
+      stored(PIN_KEY),
+      stored(FOCUS_KEY),
+      host.call('workspace.readContext').catch(() => null)
+    ])
+    set(pinned, saved)
+    set(lastSeen, seen)
+    const id = c?.workspaceId ?? ''
+    // The first id after opening is the baseline. It is a change only when it differs from the id last seen
+    if (id && seen && id !== seen) moveFocus(id)
+    else if (id) seeFocus(id)
+    else set(focus, '')
+  })().catch(() => undefined)
+  void ready.finally(() => void loadList())
 }
 
 function Others() {
@@ -195,10 +254,7 @@ function Others() {
             title={x.name}
             description={T().otherLine(x.front, x.working)}
             icon="folder"
-            onPress={() => {
-              pin(x.root)
-              return loadList()
-            }}
+            onPress={() => pick(x.root)}
           />
         ))}
       </List>
@@ -289,13 +345,13 @@ function Board() {
           <Badge>{T().finished(finished.length)}</Badge>
         </Row>
       </Row>
-      {read(pinned) && (
-        <Button size="sm" variant="ghost" icon="collapse" onPress={() => {
-            pin('')
-            return loadList()
-          }}>
-          {T().backToFocus}
-        </Button>
+      {read(pinned) && read(root) === read(pinned) && read(root) !== read(focusRoot) && (
+        <Stack gap="xs">
+          <Text muted size="sm">{T().staleFocus}</Text>
+          <Button size="sm" variant="ghost" icon="collapse" onPress={() => pick('')}>
+            {T().backToFocus}
+          </Button>
+        </Stack>
       )}
       <Notes />
       {waiting.length > 0 && (
