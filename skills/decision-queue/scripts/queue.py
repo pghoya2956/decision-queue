@@ -231,6 +231,9 @@ def option_hash(card, opt):
 # ── Settings and root ──────────────────────────────────────────────────────
 
 CONF_REL = Path(".agent") / "decision-queue.toml"
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The watch child process gets only these, QUEUE_TARGETS and the names a watch lists in env
+WATCH_BASE_ENV = ("PATH", "HOME", "LANG")
 
 
 def find_root(project=None, cwd=None):
@@ -257,12 +260,16 @@ def load_config(root):
     qd = Path(raw.get("queue_dir", ".decision-queue"))
     if qd.name != ".decision-queue":
         raise Usage(f"queue_dir must end in .decision-queue: {qd}")
+    queue_dir = inside(root, qd, "queue_dir")
     order = raw.get("order", {}) or {}
     watches = []
     for i, w in enumerate(raw.get("watch", []) or []):
         if not w.get("cmd"):
             raise Usage(f"watch[{i}] has no cmd")
-        watches.append({"name": str(w.get("name") or f"watch{i}"), "cmd": str(w["cmd"]),
+        env = w.get("env", []) or []
+        if not (isinstance(env, list) and all(isinstance(x, str) and ENV_NAME.match(x) for x in env)):
+            raise Usage(f"watch[{i}].env must be a list of environment variable names")
+        watches.append({"name": str(w.get("name") or f"watch{i}"), "cmd": str(w["cmd"]), "env": list(env),
                         "every": parse_span(w.get("every", "60s"), "watch.every"),
                         "timeout": parse_span(w.get("timeout", "30s"), "watch.timeout")})
     routes = []
@@ -271,11 +278,14 @@ def load_config(root):
             raise Usage(f"routes[{i}] has no session")
         routes.append({"match": dict(r.get("match", {}) or {}), "session": str(r["session"]),
                        "scope": str(r.get("scope", ""))})
+    ledger = dict(raw.get("ledger", {}) or {})
+    if ledger.get("open_items"):
+        inside(root, Path(str(ledger["open_items"])), "ledger.open_items")
     repeat = int(order.get("repeat", 3))
     if repeat < 1:
         raise Usage("order.repeat must be 1 or more")
     return {
-        "queue_dir": (root / qd),
+        "queue_dir": queue_dir,
         "artifact": bool(raw.get("artifact", False)),
         "people": dict(raw.get("people", {}) or {}),
         "safety": dict(raw.get("safety", {}) or {}),
@@ -284,8 +294,19 @@ def load_config(root):
         "due_soon": parse_span(order.get("due_soon", "2h"), "order.due_soon"),
         "repeat": repeat,
         "notify": dict(raw.get("notify", {}) or {}),
-        "ledger": dict(raw.get("ledger", {}) or {}),
+        "ledger": ledger,
     }
+
+
+def inside(root, rel, name):
+    """A settings path: relative, and still under the project root once resolved (symbolic links included)"""
+    if rel.is_absolute():
+        raise Usage(f"{name} must be a path relative to the project root: {rel}")
+    base = root.resolve()
+    p = (base / rel).resolve()
+    if p != base and base not in p.parents:
+        raise Usage(f"{name} leaves the project root: {rel}")
+    return base / rel
 
 
 # ── Ordering ───────────────────────────────────────────────────────────────
@@ -438,11 +459,15 @@ def pressure_line(p):
 
 # ── Rebuilding state from events ───────────────────────────────────────────
 
+_CHAIN_WARNED = []  # build warns about a broken chain once per process
+
+
 def build(lines, cfg):
     """Rebuild cards, inputs, rules and check material from the event lines. Does not depend on the clock"""
     st = {"cards": {}, "inputs": {}, "rules": {}, "chain": [], "events": [], "src": {}, "changed": {},
           "corrections": [], "suggest": {}, "promises": [], "autos": [], "forwards": [],
-          "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": []}
+          "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": [],
+          "id_issues": []}
     cards, inputs, rules = st["cards"], st["inputs"], st["rules"]
     prev = None
     for n, line in enumerate(lines, 1):
@@ -466,6 +491,12 @@ def build(lines, cfg):
             st["changed"][e.get("key")] = e.get("value")
         elif t == "add":
             card = copy.deepcopy(e.get("card") or {})
+            cid = card.get("id")
+            if not (isinstance(cid, str) and ID_RE.fullmatch(cid)) or cid in cards:
+                # Only do_add checks ids on the way in. A line written outside the tool with a bad id (a path such
+                # as ../x) or a repeated id never becomes a card, so it cannot name a file
+                st["id_issues"].append({"n": n, "id": cid})
+                continue
             src_in = (card.get("source") or {}).get("in")
             card.update({"status": "waiting", "added_at": at, "add_line": n, "pinned": None, "reopened": None,
                          "reopen_last": None, "result": None, "submit": None, "submits": [], "thread": [],
@@ -625,6 +656,10 @@ def build(lines, cfg):
             c["result"] = None
             c["submit"], c["say_decision"], c["conflict"] = None, None, None
             c.pop("shown", None)
+    if st["chain"] and not _CHAIN_WARNED:
+        _CHAIN_WARNED.append(True)
+        print(f"warning: the log's hash chain is broken at line {st['chain'][0]} ({len(st['chain'])} lines). "
+              "A line was edited or inserted outside the tool; run queue check", file=sys.stderr)
     for c in cards.values():
         c["hashes"] = {o.get("key"): option_hash(c, o) for o in c.get("options") or []}
     closed = [c for c in cards.values() if c.get("result") and c["result"].get("outcome") != HALTED]
@@ -883,15 +918,18 @@ class Queue:
     def write_copies(self, st):
         cd = self.dir / "cards"
         cd.mkdir(parents=True, exist_ok=True)
+        real = cd.resolve()
         keep = set()
         for cid, c in st["cards"].items():
             p = cd / f"{cid}.json"
+            if not (isinstance(cid, str) and ID_RE.fullmatch(cid)) or p.resolve().parent != real:
+                continue  # build already refuses such ids; never write outside cards/
             keep.add(p.name)
             txt = self.card_text(c)
             if not p.exists() or p.read_text(encoding="utf-8") != txt:
                 _atomic(p, txt)
         for p in cd.glob("*.json"):
-            if p.name not in keep:
+            if p.name not in keep and p.resolve().parent == real:
                 p.unlink()
 
 
@@ -1265,6 +1303,8 @@ def do_check(q, notes=None):
     add = lambda k, t, d: probs.append((k, str(t), d))
     for n in st["chain"]:
         add("chain", n, "previous line hash (prev) does not match. A line edited or inserted outside the tool")
+    for x in st["id_issues"]:
+        add("id", x["n"], f"add line with a bad or repeated card id, not read as a card: {one_line(repr(x['id']), 60)}")
     cd = q.dir / "cards"
     for cid, c in st["cards"].items():
         src = c.get("source") or {}
@@ -1391,6 +1431,58 @@ def last_listen(q):
     return None
 
 
+# ── Watch trust ────────────────────────────────────────────────────────────
+# Watch commands come from the project's settings file, which a cloned repository can bring along. They run only
+# after a person records trust with `trust-watch`. The record lives outside the repository, per project path, as
+# the SHA-256 of the watch commands and their env names; changing either needs trust again.
+
+def trust_store():
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "decision-queue" / "trusted-watch.json"
+
+
+def watch_digest(watches):
+    return sha(canon([{"cmd": w["cmd"], "env": w["env"]} for w in watches]))
+
+
+def _trust_data():
+    try:
+        data = json.loads(trust_store().read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def watch_trusted(q):
+    if not q.cfg["watch"]:
+        return True
+    rec = _trust_data().get(str(q.root))
+    return isinstance(rec, dict) and rec.get("sha256") == watch_digest(q.cfg["watch"])
+
+
+def watch_listing(q):
+    return [f"  [{w['name']}] {w['cmd']}" + (f"  (env: {', '.join(w['env'])})" if w["env"] else "")
+            for w in q.cfg["watch"]]
+
+
+def do_trust_watch(q):
+    """A person ran this after reading the commands: record their hash for this project outside the repository"""
+    if not q.cfg["watch"]:
+        raise Refuse("no [[watch]] commands in the settings")
+    data = _trust_data()
+    data[str(q.root)] = {"sha256": watch_digest(q.cfg["watch"]), "at": now_iso()}
+    f = trust_store()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    _atomic(f, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+    return watch_listing(q)
+
+
+def watch_env(w, targets):
+    env = {k: os.environ[k] for k in (*WATCH_BASE_ENV, *w["env"]) if k in os.environ}
+    env["QUEUE_TARGETS"] = str(targets)
+    return env
+
+
 def do_wait(q, tick=1.0, max_s=None):
     q.dir.mkdir(parents=True, exist_ok=True)
     lf = os.open(q.dir / ".listen", os.O_RDWR | os.O_CREAT, 0o644)
@@ -1410,7 +1502,15 @@ def do_wait(q, tick=1.0, max_s=None):
     # The listening state is logged only when it changes. A wait that hands over a line does not log stopped-listening,
     # so the wait the hub starts again after handling finds listening already last and writes nothing
     q.transact(lambda st, n: [] if last_listen(q) == LISTEN_ON else [{"type": "status", "what": LISTEN_ON}])
-    watches = {w["name"]: {"w": w, "p": None, "next": 0.0, "start": 0.0, "out": None} for w in q.cfg["watch"]}
+    trusted = watch_trusted(q)
+    if not trusted:
+        me = Path(__file__).resolve()
+        print("\n".join(["watch commands in the settings are new or changed and not trusted, so they did not run:",
+                         *watch_listing(q),
+                         f"after reading them, a person runs: uv run --no-project python {me} --project {q.root} trust-watch"]),
+              file=sys.stderr, flush=True)
+    watches = {w["name"]: {"w": w, "p": None, "next": 0.0, "start": 0.0, "out": None}
+               for w in (q.cfg["watch"] if trusted else [])}
     start = time.monotonic()
     line = None
     delivered = False
@@ -1431,7 +1531,7 @@ def do_wait(q, tick=1.0, max_s=None):
                     s["out"] = q.dir / f".watch-{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.out"
                     s["p"] = subprocess.Popen(["sh", "-c", w["cmd"]], stdout=open(s["out"], "w"),
                                               stderr=subprocess.DEVNULL, start_new_session=True,
-                                              env={**os.environ, "QUEUE_TARGETS": str(q.targets)},
+                                              env=watch_env(w, q.targets),
                                               cwd=str(q.root))
                     s["start"], s["next"] = mono, mono + w["every"]
                 elif s["p"] is not None:
@@ -1607,7 +1707,7 @@ def self_test(keep=None):
         return p
 
     def run(p, *args, now=NOW, env=None, cwd=None, timeout=60):
-        e = {**os.environ, "DQ_NOW": now, **(env or {})}
+        e = {**os.environ, "DQ_NOW": now, "XDG_CONFIG_HOME": str(td / "xdg"), **(env or {})}
         cmd = [sys.executable, str(me)] + (["--project", str(p)] if p is not None else []) + list(args)
         return subprocess.run(cmd, capture_output=True, text=True, env=e, cwd=cwd, timeout=timeout)
 
@@ -2348,7 +2448,9 @@ def self_test(keep=None):
         return (ear and len(rows) == 1 and out.startswith(f"{n}\tin\t") and w.returncode == 0), (ear, out, err[-300:])
 
     def watch_proj(cmd, every="0.2s", timeout="5s", extra=""):
-        return proj(f'[[watch]]\nname = "w"\ncmd = """{cmd}"""\nevery = "{every}"\ntimeout = "{timeout}"\n{extra}')
+        p = proj(f'[[watch]]\nname = "w"\ncmd = """{cmd}"""\nevery = "{every}"\ntimeout = "{timeout}"\n{extra}')
+        assert run(p, "trust-watch").returncode == 0
+        return p
 
     @case("watch-targets-file")
     def _():
@@ -3054,6 +3156,91 @@ def self_test(keep=None):
                 and c["result"]["by"] == "hub" and r.returncode == 0 and a.returncode == 0
                 and c2["kind"] == "choice" and not c2.get("legacy_labels")), (c["kind"], c["status"], probs, a.stderr)
 
+    # ── Security boundaries (public audit S2 to S5, S7) ──
+    @case("watch-untrusted-not-run")
+    def _():
+        # A watch command from the project file runs only after the person records trust outside the repository
+        toml = '[[watch]]\nname = "w"\ncmd = "touch ran.flag"\nevery = "0.1s"\n'
+        p = proj(toml)
+        r1 = run(p, "wait", "--tick", "0.05", "--max", "0.6")
+        before = (p / "ran.flag").exists()
+        notice = [l for l in r1.stderr.splitlines() if "trust-watch" in l]
+        t = run(p, "trust-watch")
+        store = td / "xdg" / "decision-queue" / "trusted-watch.json"
+        r2 = run(p, "wait", "--tick", "0.05", "--max", "0.6")
+        after = (p / "ran.flag").exists()
+        (p / "ran.flag").unlink(missing_ok=True)
+        (p / ".agent" / "decision-queue.toml").write_text(toml.replace("touch ran.flag", "touch ran.flag; true"),
+                                                          encoding="utf-8")
+        r3 = run(p, "wait", "--tick", "0.05", "--max", "0.6")
+        changed = (p / "ran.flag").exists()
+        return (not before and len(notice) == 1 and "touch ran.flag" in r1.stderr and t.returncode == 0
+                and store.is_file() and after and "trust-watch" not in r2.stderr and not changed
+                and "touch ran.flag; true" in r3.stderr), (before, r1.stderr, t.stderr, after, changed, r3.stderr)
+
+    @case("watch-env-allowlist")
+    def _():
+        # The watch child gets PATH, HOME, LANG, QUEUE_TARGETS and only the variables named in watch.env
+        p = proj('[[watch]]\nname = "w"\ncmd = "env > env.out"\nevery = "0.1s"\nenv = ["DQ_PASS_ME"]\n')
+        run(p, "trust-watch")
+        run(p, "wait", "--tick", "0.05", "--max", "0.6", env={"DQ_SECRET_X": "s1", "DQ_PASS_ME": "p1"})
+        f = p / "env.out"
+        names = {l.split("=", 1)[0] for l in f.read_text().splitlines() if "=" in l} if f.exists() else set()
+        return ("DQ_SECRET_X" not in names and "DQ_PASS_ME" in names and "QUEUE_TARGETS" in names
+                and "PATH" in names and "HOME" in names), sorted(names)
+
+    @case("build-rejects-bad-card-id")
+    def _():
+        # An add line whose card id breaks the id rule is refused when the log is read: no state, no copy outside cards/
+        p = proj()
+        n = qin(p)
+        bad = card("../../escape", n)
+        bad["source"]["at"] = NOW
+        raw_append(p, {"type": "add", "id": "../../escape", "card": bad})
+        qin(p, text="another")  # a tool write rewrites the copies
+        o = order_json(p)
+        r, probs = checks(p)
+        return (not (p / "escape.json").exists() and not (td / "escape.json").exists()
+                and all(c["id"] != "../../escape" for c in o["front"])
+                and any(x[1] == "id" for x in probs)), (probs, [c["id"] for c in o["front"]])
+
+    @case("config-paths-stay-in-project")
+    def _():
+        out = td / "outside"
+        a = proj(f'queue_dir = "{out}/.decision-queue"\n')
+        b = proj('queue_dir = "../escape/.decision-queue"\n')
+        c = proj('[ledger]\nopen_items = "../secret.md"\n')
+        ra = run(a, "in", jf(a, {"via": "watch", "text": "x"}))
+        rb = run(b, "in", jf(b, {"via": "watch", "text": "x"}))
+        rc = run(c, "check")
+        return (ra.returncode == 2 and rb.returncode == 2 and rc.returncode == 2 and not out.exists()
+                and not (td / "escape").exists()), (ra.returncode, rb.returncode, rc.returncode, rc.stderr)
+
+    @case("build-warns-broken-chain")
+    def _():
+        p = proj()
+        qin(p)
+        qin(p, text="second")
+        clean = run(p, "order")
+        f = qd(p) / "events.jsonl"
+        ls = f.read_text(encoding="utf-8").splitlines()
+        ls[0] = ls[0].replace("please check", "edited outside")
+        f.write_text("\n".join(ls) + "\n", encoding="utf-8")
+        r = run(p, "order")
+        warn = [l for l in r.stderr.splitlines() if "chain" in l]
+        return (clean.stderr == "" and r.returncode == 0 and len(warn) == 1), (clean.stderr, r.stderr)
+
+    @case("submit-after-double-dash")
+    def _():
+        # The panel worker puts -- before positional values; an id that looks like an option stays a value
+        p = proj()
+        add(p, card("c1", qin(p)))
+        h = copy_of(p, "c1")["hashes"]["a"]
+        r = run(p, "submit", "--hash", h, "--by", "orca-panel", "--", "c1", "a")
+        bad = run(p, "submit", "--hash", h, "--by", "orca-panel", "--", "--by=hub", "a")
+        return (r.returncode == 0 and copy_of(p, "c1")["status"] in ("submitted", "received") and bad.returncode == 1
+                and "no such card: --by=hub" in bad.stderr), (r.stderr, bad.stderr)
+
     # ── Healthy example project (--keep) ──
     if keep:
         try:
@@ -3168,6 +3355,7 @@ def main(argv=None):
         s = sub.add_parser(name)
         s.add_argument("--json", action="store_true")
     sub.add_parser("check")
+    sub.add_parser("trust-watch", help="a person records that the project's watch commands may run")
     s = sub.add_parser("wait")
     s.add_argument("--tick", type=float, default=1.0)
     s.add_argument("--max", type=float)
@@ -3236,6 +3424,10 @@ def main(argv=None):
             return 1 if probs else 0
         elif a.cmd == "wait":
             return do_wait(q, a.tick, a.max)
+        elif a.cmd == "trust-watch":
+            for line in do_trust_watch(q):
+                print(line)
+            print(f"trusted: {len(q.cfg['watch'])} watch commands for {q.root}")
     except Refuse as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

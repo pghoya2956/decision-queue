@@ -89,6 +89,8 @@ orca plugin validate .
 orca plugin check .       # renders the scenarios in src/panel.check.ts (empty, demo, demo-ko)
 ```
 
+The panel does not run the queue tool inside a project it finds, including this repository. To develop against your working copy, put the absolute path of `skills/decision-queue/scripts/queue.py` in the panel's "Queue tool path" setting.
+
 To try the panel against a fresh queue:
 
 ```bash
@@ -106,6 +108,16 @@ claude plugin eval . --scaffold --allow-tools Bash Write Edit --case 'decision-q
 ```
 
 A hub that arms its background wait keeps `claude -p` waiting until `timeout_seconds`; grading uses the record up to then. Fixtures use BSD `date -v` and `sed -i ''`, so they run on macOS.
+
+## Threat model
+
+Decision Queue is a workflow for collecting a person's decisions, not a security boundary. Agents running under the same account can read and write the queue folder, so a compromised agent can forge records, including lines that look like a person's submit. The hash chain in the event log catches mistakes and edits made outside the tool: `queue check` reports them and every read prints a warning when the chain is broken. It cannot stop a process that recomputes the chain.
+
+What the tool does guard against is a repository you open or a settings value you did not mean to set:
+
+- The panel never runs a queue tool found inside a queue project. It uses the `tool` setting, else the plugin caches.
+- Watch commands in `.agent/decision-queue.toml` run only after you approve them with `queue trust-watch`; a changed command needs approval again. They get only PATH, HOME, LANG and the variables the settings name in `env`.
+- Card ids, `queue_dir` and `ledger.open_items` cannot point outside the project, and SSH targets and option values from the panel or settings are checked before they reach a command line.
 
 ## Known limitations
 

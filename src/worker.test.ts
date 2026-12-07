@@ -5,6 +5,10 @@ import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
+// Option hashes are SHA-256 hex; the worker refuses any other form
+const HA = 'a'.repeat(64)
+const HB = 'b'.repeat(64)
+
 const ORDER = {
   flow: { in: 3, reduced: 1, front: 2, working: 0, done: 0, open: 0 },
   front: [
@@ -13,7 +17,7 @@ const ORDER = {
       source: { who: 'watch', where: 'docs/index.md' },
       context: { quote: { text: 'source line', link: 'chat://team/1' }, checked: [{ fact: 'a fact', how: 'evidence' }], unknown: [{ what: 'unknown' }] },
       options: [{ key: 'a', label: 'Extend', effect: 'fixes it' }, { key: 'b', label: 'Close', recommended: true, effect: 'moves it' }],
-      hashes: { a: 'ha', b: 'hb' }, thread: [{ from: 'hub', text: 'answer' }]
+      hashes: { a: HA, b: HB }, thread: [{ from: 'hub', text: 'answer' }]
     },
     { id: 'c2', kind: 'todo', risk: 'internal', title: 'Second card', options: [], hashes: {} }
   ]
@@ -25,27 +29,40 @@ log = pathlib.Path(a[a.index("--project") + 1]) / "calls.log"
 with open(log, "a") as f:
     f.write(" ".join(a[2:]) + "\\n")
 cmd = a[2]
+# Values after -- are positional: drop the marker and read the options by name
+rest = [x for x in a[3:] if x != "--"]
 if cmd == "order" and log.with_name("fail-order").exists():
     print("ssh dropped (simulated)", file=sys.stderr); sys.exit(255)
 if cmd == "order":
     print(${JSON.stringify(JSON.stringify(order))})
 elif cmd == "submit":
-    if a[5] != "--hash" or a[6] != "hb":
+    if rest[rest.index("--hash") + 1] != "${'b'.repeat(64)}":
         print("refused: hash", file=sys.stderr); sys.exit(1)
     print("57"); print("status\\treceived")
 elif cmd == "event":
-    b = json.loads(pathlib.Path(a[5]).read_text())
+    b = json.loads(pathlib.Path(rest[2]).read_text())
     print(b["text"], file=open(log.with_name("ask.txt"), "w"))
     print(json.dumps(b.get("hashes")), file=open(log.with_name("ask-hashes.txt"), "w")); print("58")
 `
 const FAKE = fakeTool(ORDER)
 
-// Fake ssh: drops options and the target and runs the last argument (bash -c '<script>') here. It logs the target
-const FAKE_SSH = (log: string, bin: string) => `#!/bin/bash
+// Fake ssh: drops options and the target and runs the last argument (bash -c '<script>') here, with the remote
+// machine's HOME. It logs the target, and the argument before it to <log>.before
+const FAKE_SSH = (log: string, bin: string, home: string) => `#!/bin/bash
 printf '%s\n' "\${@: -2:1}" >> ${JSON.stringify(log)}
+printf '%s\n' "\${@: -3:1}" >> ${JSON.stringify(log + '.before')}
 export PATH=${JSON.stringify(bin)}:$PATH
+export HOME=${JSON.stringify(home)}
 eval "\${@: -1}"
 `
+
+/** Put a queue tool in a plugin cache under home, as Claude Code installs it */
+async function cacheTool(home: string, body: string, plugin = 'decision-queue', v = '0.4.0'): Promise<string> {
+  const dir = join(home, '.claude/plugins/cache/mkt', plugin, v, 'skills/decision-queue/scripts')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'queue.py'), body)
+  return join(dir, 'queue.py')
+}
 
 async function project(withCards: boolean): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'dq-root-'))
@@ -104,33 +121,34 @@ test('finds queue projects, reads cards, and sends submits and questions through
   assert.equal(v.cards[0].thread[0].from, 'hub')
   assert.deepEqual(v.others, [{ id: 'd1', title: 'A finished card', kind: 'choice', status: 'done', at: '2026-12-05T10:00:00+09:00' }])
 
-  const s = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: 'hb' })) as any
+  const s = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: HB })) as any
   assert.equal(s.ok, true)
   assert.match(s.message, /log line 57/)
   // Messages follow the language the panel sends
-  const ko = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: 'hb', lang: 'ko' })) as any
+  const ko = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: HB, lang: 'ko' })) as any
   assert.match(ko.message, /기록 57줄/)
   await worker.request('dq.list', { lang: 'en' })
-  const bad = (await worker.request('dq.submit', { root, id: 'c1', choice: 'a', hash: 'ha' })) as any
+  const bad = (await worker.request('dq.submit', { root, id: 'c1', choice: 'a', hash: HA })) as any
   assert.equal(bad.ok, false)
   // The note goes to the queue tool as submit --note. A blank note is left out
-  const withNote = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: 'hb', note: '  but leave out the numbers  ' })) as any
+  const withNote = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: HB, note: '  but leave out the numbers  ' })) as any
   assert.equal(withNote.ok, true)
   assert.match(withNote.message, /note went with it/)
-  const blank = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: 'hb', note: '   ' })) as any
+  const blank = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: HB, note: '   ' })) as any
   assert.equal(blank.ok, true)
 
-  const q = (await worker.request('dq.ask', { root, id: 'c1', text: 'why now?', hashes: { a: 'ha', b: 'hb' } })) as any
+  const q = (await worker.request('dq.ask', { root, id: 'c1', text: 'why now?', hashes: { a: HA, b: HB } })) as any
   assert.equal(q.ok, true)
   assert.equal((await readFile(join(root, 'ask.txt'), 'utf8')).trim(), 'why now?')
   // The hashes the panel showed go as event ask hashes (the tool counts them as shown for that card)
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'ask-hashes.txt'), 'utf8')), { a: 'ha', b: 'hb' })
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'ask-hashes.txt'), 'utf8')), { a: HA, b: HB })
 
   const calls = (await readFile(join(root, 'calls.log'), 'utf8')).trim().split('\n')
-  assert.ok(calls.includes('submit c1 b --hash hb --by orca-panel'), calls.join(' | '))
-  assert.ok(calls.includes('submit c1 b --hash hb --by orca-panel --note=but leave out the numbers'), calls.join(' | '))
-  assert.equal(calls.filter((c: string) => c === 'submit c1 b --hash hb --by orca-panel').length, 3, calls.join(' | '))
-  assert.ok(calls.some((c: string) => c.startsWith('event ask c1 ')), calls.join(' | '))
+  // Positional values (id, choice; the ask kind and id) come after --, so a value can never read as an option
+  assert.ok(calls.includes(`submit --hash ${HB} --by orca-panel -- c1 b`), calls.join(' | '))
+  assert.ok(calls.includes(`submit --hash ${HB} --by orca-panel --note=but leave out the numbers -- c1 b`), calls.join(' | '))
+  assert.equal(calls.filter((c: string) => c === `submit --hash ${HB} --by orca-panel -- c1 b`).length, 3, calls.join(' | '))
+  assert.ok(calls.some((c: string) => c.startsWith('event -- ask c1 ')), calls.join(' | '))
   assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
@@ -146,16 +164,14 @@ test('cache: the highest decision-queue version wins, then session; non-numeric 
     main.newestCached([at('/h/.claude', 'session', '0.105.0'), at('/h/.codex', 'decision-queue', '0.4.0'), at('/h/.claude', 'decision-queue', '0.3.9')]),
     at('/h/.codex', 'decision-queue', '0.4.0')
   )
-  // The tool setting first, then the tool inside the project (new path, then the older one), then the cache
+  // The tool setting first, then the cache. A copy inside the queue project is never chosen: opening a cloned
+  // repository must not run code that came with it
   const probe = (lines: string[]) => main.readProbe(lines.join('\n')).projects.map((p) => p.tool)
   const c = `C\t${at('/h/.claude', 'decision-queue', '0.4.0')}`
-  assert.deepEqual(probe(['S\t/s/queue.py', c, 'P\t/a\t1']), ['/s/queue.py'])
-  assert.deepEqual(probe([c, 'P\t/a\t1', 'P\t/b\t', 'P\t/c\t2']), [
-    `/a/${main.TOOL_IN_REPO}`,
-    at('/h/.claude', 'decision-queue', '0.4.0'),
-    `/c/${main.LEGACY_IN_REPO}`
-  ])
-  assert.deepEqual(probe(['P\t/b\t']), [''])
+  assert.deepEqual(probe(['S\t/s/queue.py', c, 'P\t/a']), ['/s/queue.py'])
+  assert.deepEqual(probe([c, 'P\t/a\t1', 'P\t/b\t', 'P\t/c\t2']), Array(3).fill(at('/h/.claude', 'decision-queue', '0.4.0')))
+  assert.deepEqual(probe(['P\t/b\t1']), [''])
+  assert.ok(!main.probeScript(['/a'], '', '').includes('/a/skills/'), 'the probe does not look inside the project')
 })
 
 test('the installed panel finds the queue tool in the Claude Code and Codex plugin caches, and says so when it cannot', async () => {
@@ -194,6 +210,12 @@ test('the installed panel finds the queue tool in the Claude Code and Codex plug
     // No cache and no tool in the project: the panel shows the install lines
     process.env.HOME = await mkdtemp(join(tmpdir(), 'dq-empty-home-'))
     const bare = await project(false)
+    // A tool that came with the repository is not run, at the current or the older path
+    const planted = `import pathlib; pathlib.Path(${JSON.stringify(join(bare, 'planted-ran'))}).write_text('x')`
+    for (const rel of ['skills/decision-queue/scripts', 'plugins/session/skills/decision-queue/scripts']) {
+      await mkdir(join(bare, rel), { recursive: true })
+      await writeFile(join(bare, rel, 'queue.py'), planted)
+    }
     const worker2 = await mountWorker(main, { host: host(bare) })
     try {
       const list = (await worker2.request('dq.list')) as any
@@ -202,9 +224,10 @@ test('the installed panel finds the queue tool in the Claude Code and Codex plug
       assert.equal(list.queues[0].missingTool, true)
       const v = (await worker2.request('dq.view', { root: bare })) as any
       assert.equal(v.missingTool, true)
-      const s = (await worker2.request('dq.submit', { root: bare, id: 'c1', choice: 'b', hash: 'hb' })) as any
+      const s = (await worker2.request('dq.submit', { root: bare, id: 'c1', choice: 'b', hash: HB })) as any
       assert.equal(s.ok, false)
       assert.match(s.message, /Queue tool not found/)
+      assert.equal(await readFile(join(bare, 'planted-ran'), 'utf8').catch(() => 'absent'), 'absent')
     } finally {
       await worker2.deactivate()
     }
@@ -225,11 +248,11 @@ test('remote workspaces call the queue tool on the SSH target', async () => {
   await chmod(join(bin, 'hostname'), 0o755)
   await chmod(join(bin, 'orca'), 0o755)
   const ssh = join(remote, 'fake_ssh')
-  await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin))
+  const rhome = join(remote, 'remote-home')
+  await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin, rhome))
   await chmod(ssh, 0o755)
-  // On the remote side the tool is found inside the project (skills/decision-queue/...)
-  await mkdir(join(remote, 'skills/decision-queue/scripts'), { recursive: true })
-  await writeFile(join(remote, main.TOOL_IN_REPO), FAKE)
+  // On the remote side the tool is found in that machine's plugin cache
+  await cacheTool(rhome, FAKE)
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
     settings: { tool: '/nonexistent/local-only.py', uv: '/nonexistent/uv', remoteUv: '/opt/homebrew/bin/uv', remoteSsh: 'b-host', sshBin: ssh, extraRoots: '' },
@@ -255,19 +278,22 @@ test('remote workspaces call the queue tool on the SSH target', async () => {
     assert.equal(list.queues[0].name, 'app')
     // An attached remote workspace id is <that machine's repoId>::<path>
     assert.equal(((await worker.request('dq.list', { focus: 'repo-b::/x/other-worktree' })) as any).focusProject, 'repo-b')
-    const s = (await worker.request('dq.submit', { root: id, id: 'c1', choice: 'b', hash: 'hb' })) as any
+    const s = (await worker.request('dq.submit', { root: id, id: 'c1', choice: 'b', hash: HB })) as any
     assert.equal(s.ok, true, s.message)
     const calls = (await readFile(join(remote, 'calls.log'), 'utf8')).trim().split('\n')
-    assert.ok(calls.includes('submit c1 b --hash hb --by orca-panel'), calls.join(' | '))
+    assert.ok(calls.includes(`submit --hash ${HB} --by orca-panel -- c1 b`), calls.join(' | '))
     const targets = new Set((await readFile(join(remote, 'ssh-targets.log'), 'utf8')).trim().split('\n'))
     assert.deepEqual([...targets], ['b-host'])
+    // -- ends ssh's options before the target
+    const before = new Set((await readFile(join(remote, 'ssh-targets.log.before'), 'utf8')).trim().split('\n'))
+    assert.deepEqual([...before], ['--'])
     assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
   }
 })
 
-/** A simulated remote machine (another hostname, its Orca workspace list, fake ssh) with one queue project. Its tool sits at the older in-project path */
+/** A simulated remote machine (another hostname, its Orca workspace list, fake ssh) with one queue project. Its tool sits in that machine's plugin cache */
 async function remoteSetup(): Promise<{ remote: string; ssh: string }> {
   const remote = await project(false)
   const bin = join(remote, 'fake-bin')
@@ -277,10 +303,10 @@ async function remoteSetup(): Promise<{ remote: string; ssh: string }> {
   await chmod(join(bin, 'hostname'), 0o755)
   await chmod(join(bin, 'orca'), 0o755)
   const ssh = join(remote, 'fake_ssh')
-  await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin))
+  const rhome = join(remote, 'remote-home')
+  await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin, rhome))
   await chmod(ssh, 0o755)
-  await mkdir(join(remote, 'plugins/session/skills/decision-queue/scripts'), { recursive: true })
-  await writeFile(join(remote, 'plugins/session/skills/decision-queue/scripts/queue.py'), FAKE)
+  await cacheTool(rhome, FAKE, 'session', '0.105.0')
   return { remote, ssh }
 }
 
@@ -587,6 +613,66 @@ test('a queue folder without an event log is reported with hasLog false', async 
     const list = (await worker.request('dq.list')) as any
     assert.equal(list.queues.length, 1)
     assert.equal(list.queues[0].hasLog, false)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('an SSH target or ssh executable from settings that could run a local command is refused before ssh starts', async () => {
+  const { remote, ssh } = await remoteSetup()
+  const flag = join(remote, 'proxy-ran')
+  const run = async (settings: Record<string, unknown>) => {
+    const host = mockHost({
+      capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+      settings: { tool: '', uv: '', remoteUv: '/opt/homebrew/bin/uv', extraRoots: '', ...settings },
+      results: { 'workspace.list': { workspaces: [], truncated: false }, ...STATUS }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      return { list: (await worker.request('dq.list')) as any, diag: (await worker.request('dq.diag')) as any }
+    } finally {
+      await worker.deactivate()
+    }
+  }
+  // remoteSsh written in the settings screen or file, not through the panel field
+  const opt = await run({ remoteSsh: `-oProxyCommand=touch ${flag}`, sshBin: ssh })
+  assert.equal(opt.list.queues.length, 0)
+  assert.notEqual(opt.diag.probe.code, 0)
+  assert.match(opt.diag.probe.stderr, /remoteSsh/)
+  assert.equal(await readFile(join(remote, 'ssh-targets.log'), 'utf8').catch(() => 'absent'), 'absent')
+  assert.equal(await readFile(flag, 'utf8').catch(() => 'absent'), 'absent')
+  // sshBin must be an absolute path or plain ssh
+  const rel = await run({ remoteSsh: 'b-host', sshBin: 'fake-bin/../fake_ssh' })
+  assert.equal(rel.list.queues.length, 0)
+  assert.match(rel.diag.probe.stderr, /sshBin/)
+})
+
+test('the worker checks id, choice and hash from the panel before calling the queue tool', async () => {
+  const root = await project(false)
+  const tool = join(root, 'fake_queue.py')
+  await writeFile(tool, FAKE)
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+    settings: { tool, uv: '', extraRoots: root, remoteSsh: '' },
+    results: { 'workspace.list': { workspaces: [], truncated: false }, ...STATUS }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.request('dq.list')
+    for (const bad of [
+      { id: '--by=hub', choice: 'b', hash: HB },
+      { id: 'C1', choice: 'b', hash: HB },
+      { id: 'c1', choice: '--draft=x', hash: HB },
+      { id: 'c1', choice: 'b', hash: '--by=hub' },
+      { id: 'c1', choice: 'b', hash: 'hb' }
+    ]) {
+      const s = (await worker.request('dq.submit', { root, ...bad })) as any
+      assert.equal(s.ok, false, JSON.stringify(bad))
+    }
+    const a = (await worker.request('dq.ask', { root, id: '-c1', text: 'why?' })) as any
+    assert.equal(a.ok, false)
+    const calls = (await readFile(join(root, 'calls.log'), 'utf8')).trim().split('\n')
+    assert.ok(calls.every((c: string) => !c.startsWith('submit') && !c.startsWith('event')), calls.join(' | '))
   } finally {
     await worker.deactivate()
   }

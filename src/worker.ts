@@ -8,10 +8,13 @@
 // both happen on the machine that holds the queue.
 //
 // Orca copies a plugin's files when it installs it, so the worker cannot find the queue tool from its own place.
-// One shell call on the queue's machine looks, in order, at (1) the `tool` setting, (2) a copy inside the queue
-// project (TOOL_IN_REPO, then the older LEGACY_IN_REPO), (3) the Claude Code and Codex plugin caches
-// (~/.claude, ~/.claude-*, ~/.codex or $CODEX_HOME): the newest decision-queue version, else the newest of the
-// older session plugin. uv comes from the setting, /opt/homebrew/bin/uv, ~/.local/bin/uv, then PATH.
+// One shell call on the queue's machine looks, in order, at (1) the `tool` setting, (2) the Claude Code and Codex
+// plugin caches (~/.claude, ~/.claude-*, ~/.codex or $CODEX_HOME): the newest decision-queue version, else the
+// newest of the older session plugin. It never runs a copy inside the queue project: opening a cloned repository
+// must not run code that came with it. uv comes from the setting, /opt/homebrew/bin/uv, ~/.local/bin/uv, then PATH.
+//
+// Values from the panel and from settings are checked before they reach a command line: card ids, option keys and
+// hashes by form, with -- before positional values, and the SSH target and ssh executable before ssh starts.
 import { spawn } from 'node:child_process'
 import { hostname } from 'node:os'
 import { basename, dirname } from 'node:path'
@@ -24,11 +27,15 @@ const ROOTS_EVERY_MS = 30000
 /** Settings that make the worker find workspaces again. Read on each refresh; a change triggers a new search */
 const PLACE_KEYS = ['tool', 'uv', 'extraRoots', 'remoteSsh', 'remoteUv', 'sshBin']
 const HOUR_MS = 3600000
-/** SSH target typed in the panel: only a ~/.ssh/config host name form (a leading - would become an ssh option) */
+/** SSH target, from the panel or settings: only a ~/.ssh/config host name form (a leading - would become an ssh option) */
 const SSH_NAME = /^[A-Za-z0-9_][A-Za-z0-9._@-]*$/
+/** Card id: the queue tool's ID_RE */
+const CARD_ID = /^[a-z0-9][a-z0-9-]*$/
+/** Option key: no leading - and no whitespace */
+const OPTION_KEY = /^[^\s-]\S{0,63}$/
+/** Option hash: SHA-256 hex */
+const HASH = /^[0-9a-f]{64}$/
 const LISTEN_FRESH_S = 10
-export const TOOL_IN_REPO = 'skills/decision-queue/scripts/queue.py'
-export const LEGACY_IN_REPO = 'plugins/session/skills/decision-queue/scripts/queue.py'
 const TOOL_IN_CACHE = 'skills/decision-queue/scripts/queue.py'
 /** Plugin names whose cache may hold the tool, preferred first. session is the plugin it came from before 0.4.0 */
 const CACHE_PLUGINS = ['decision-queue', 'session']
@@ -102,8 +109,7 @@ export function newestCached(paths: string[]): string {
 
 /**
  * A script that finds queue projects, queue tool candidates and uv on one machine in one shell call. Output is
- * tab-separated lines: `S <tool setting>`, `C <cached queue.py>`, `U <uv>`,
- * `P <project path> <1: tool in the project, 2: tool at the older path, empty: none>`
+ * tab-separated lines: `S <tool setting>`, `C <cached queue.py>`, `U <uv>`, `P <project path>`
  */
 export function probeScript(paths: string[], tool: string, uv: string): string {
   const home = (v: string) => `$(x ${q(v)})`
@@ -116,29 +122,27 @@ export function probeScript(paths: string[], tool: string, uv: string): string {
     `for u in "${home(uv)}" /opt/homebrew/bin/uv "$HOME/.local/bin/uv" "$(command -v uv 2>/dev/null)"; do [ -n "$u" ] && [ -x "$u" ] && { printf 'U\\t%s\\n' "$u"; break; }; done`,
     ...paths.map(
       (p) =>
-        `[ -f ${q(p + '/.agent/decision-queue.toml')} ] && printf 'P\\t%s\\t%s\\n' ${q(p)} "$(if [ -f ${q(p + '/' + TOOL_IN_REPO)} ]; then echo 1; elif [ -f ${q(p + '/' + LEGACY_IN_REPO)} ]; then echo 2; fi)"`
+        `[ -f ${q(p + '/.agent/decision-queue.toml')} ] && printf 'P\\t%s\\n' ${q(p)}`
     ),
     'true'
   ].join('\n')
 }
 
-/** From probeScript output, pick the tool and uv for each project */
+/** From probeScript output, pick the tool and uv for each project: the setting, else the newest cached tool */
 export function readProbe(out: string): { projects: { path: string; tool: string }[]; uv: string } {
   let setting = ''
   let uv = ''
   const cached: string[] = []
-  const found: { path: string; inRepo: string }[] = []
+  const found: string[] = []
   for (const line of out.split('\n')) {
-    const [k, a = '', b = ''] = line.split('\t')
+    const [k, a = ''] = line.split('\t')
     if (k === 'S' && a) setting ||= a
     else if (k === 'C' && a && !cached.includes(a)) cached.push(a)
     else if (k === 'U' && a) uv ||= a
-    else if (k === 'P' && a) found.push({ path: a, inRepo: b.trim() })
+    else if (k === 'P' && a) found.push(a)
   }
-  const cache = newestCached(cached)
-  const own = (f: { path: string; inRepo: string }) =>
-    f.inRepo === '1' ? `${f.path}/${TOOL_IN_REPO}` : f.inRepo === '2' ? `${f.path}/${LEGACY_IN_REPO}` : ''
-  return { projects: found.map((f) => ({ path: f.path, tool: setting || own(f) || cache })), uv }
+  const tool = setting || newestCached(cached)
+  return { projects: found.map((path) => ({ path, tool })), uv }
 }
 
 /** The path in a workspace id. Reads `<repoId>::<path>`, `<something>:/<path>` and a bare path; anything else is empty */
@@ -264,10 +268,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** Run a shell script on this machine (empty ssh) or the SSH target. input is standard input */
   async function sh(ssh: string, script: string, input = ''): Promise<Run> {
+    // Every SSH target is checked here, whichever way it came in (panel field, settings screen, settings file)
+    if (ssh && !SSH_NAME.test(ssh)) return { code: 2, stdout: '', stderr: `refused: remoteSsh is not a host name: ${ssh}` }
+    const bin = (await setting('sshBin')).trim() || 'ssh'
+    if (ssh && bin !== 'ssh' && !bin.startsWith('/')) return { code: 2, stdout: '', stderr: `refused: sshBin must be an absolute path or ssh: ${bin}` }
     const argv = ssh
       ? [
-          (await setting('sshBin')) || 'ssh',
-          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ControlMaster=auto', '-o', 'ControlPath=/tmp/dq-orca-%C', '-o', 'ControlPersist=120', ssh, `bash -c ${q(script)}`]
+          bin,
+          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ControlMaster=auto', '-o', 'ControlPath=/tmp/dq-orca-%C', '-o', 'ControlPersist=120', '--', ssh, `bash -c ${q(script)}`]
         ] as const
       : (['/bin/bash', ['-c', script]] as const)
     return new Promise((resolve) => {
@@ -622,7 +630,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const p = placeOf(root)
     if (!p) return { ok: false, message: S().unknownQueue(root) }
     const memo = text(note).trim()
-    const r = await queue(p, ['submit', id, choice, '--hash', hash, '--by', 'orca-panel', ...(memo ? [`--note=${memo}`] : [])])
+    if (!CARD_ID.test(text(id)) || !OPTION_KEY.test(text(choice)) || !HASH.test(text(hash))) {
+      return { ok: false, message: S().submitRefused(`bad card id, option or hash: ${JSON.stringify([id, choice, hash]).slice(0, 200)}`) }
+    }
+    const r = await queue(p, ['submit', '--hash', hash, '--by', 'orca-panel', ...(memo ? [`--note=${memo}`] : []), '--', id, choice])
     if (r.code !== 0) return { ok: false, message: S().submitRefused((r.stderr || r.stdout).trim().slice(0, 300)) }
     const line = r.stdout.split('\n')[0]?.trim() ?? '?'
     const ear = (await signatures([p])).get(p.id)?.listening ?? false
@@ -638,7 +649,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { root, id, text: body, hashes } = input
     const p = placeOf(root)
     if (!p) return { ok: false, message: S().unknownQueue(root) }
-    const r = await queue(p, ['event', 'ask', id, '/dev/stdin'],
+    if (!CARD_ID.test(text(id))) return { ok: false, message: S().askRefused(`bad card id: ${JSON.stringify(id).slice(0, 100)}`) }
+    const r = await queue(p, ['event', '--', 'ask', id, '/dev/stdin'],
       JSON.stringify({ text: body, by: 'orca-panel', ...(hashes && Object.keys(hashes).length ? { hashes } : {}) }))
     if (r.code !== 0) return { ok: false, message: S().askRefused((r.stderr || r.stdout).trim().slice(0, 300)) }
     void tick()

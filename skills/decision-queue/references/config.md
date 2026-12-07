@@ -7,7 +7,7 @@ The project settings the queue tool `scripts/queue.py` reads, its commands and e
 It lives at `.agent/decision-queue.toml` under the project root. In a project made of several repositories, put it in the shared parent folder.
 
 ```toml
-queue_dir = "work/hub/.decision-queue"            # relative to the root. The last name must be .decision-queue. Default <root>/.decision-queue
+queue_dir = "work/hub/.decision-queue"            # relative to the root and staying under it. The last name must be .decision-queue. Default <root>/.decision-queue
 artifact = false                                  # the artifact carrier. Off by default
 
 [people]                                          # display names. The skill knows no names
@@ -17,9 +17,10 @@ artifact = false                                  # the artifact carrier. Off by
 
 [[watch]]                                         # a watch command. There can be several
 name = "mentions"
-cmd = "<a command the project provides>"          # runs with sh -c. Gets the target list file path in the QUEUE_TARGETS environment variable
+cmd = "<a command the project provides>"          # runs with sh -c after a person trusts it (trust-watch). Gets the target list file path in QUEUE_TARGETS
 every = "60s"                                     # interval: seconds (s), minutes (m), hours (h)
 timeout = "20s"                                   # time limit for one run. Cut off when exceeded
+env = []                                          # names of more environment variables to pass, e.g. ["GH_TOKEN"]. Always passed: PATH, HOME, LANG, QUEUE_TARGETS
 
 [[routes]]                                        # the routes table. The first matching row from the top
 match = { channel = "<channel>", keyword = "<word>" }  # fields per entry point: channel, repo, keyword, who
@@ -35,7 +36,7 @@ urgent_kinds = []                                 # kinds that get a push
 push_cmd = "<a command the project provides>"     # without it, only the Orca status card
 
 [ledger]
-open_items = "<path of the open-items ledger>"    # relative to the root. queue check looks for promise lines here. Without it, no comparison
+open_items = "<path of the open-items ledger>"    # relative to the root and staying under it. queue check looks for promise lines here. Without it, no comparison
 current_values = "<path of the current-values ledger>"
 ```
 
@@ -67,6 +68,7 @@ uv run --no-project python $Q [--project <root>] <command> ...
 | `order [--json]` | The pressure line, the flow, and for each card in front: position, tier, one-line reason, lightness (tab-separated), plus rule-change suggestion lines | table |
 | `next [--json]` | The first card, its long reason and the option hashes | table |
 | `inbox [--json]` | For each incoming item: line number, time, entry point, requester, outcome (corrections by the person first), receiving session or card, reason, one line of the source (`carriers.md`, "Show me what came in") | table |
+| `trust-watch` | A person runs it after reading the project's watch commands. Records the SHA-256 of the commands and their `env` names for this project path in `$XDG_CONFIG_HOME/decision-queue/trusted-watch.json` (default `~/.config/...`), outside the repository. The hub never runs it | the commands and one `trusted:` line |
 | `check` | A report (see "What queue check looks at"). One line `note	<code>	<target>	<text>` per note and `problem	<code>	<target>	<text>` per problem, then `check: problems N`. Notes do not count as problems | table |
 | `wait [--tick seconds] [--max seconds]` | Wait. See "Wait" | one line |
 | `--self-test [--keep <folder>]` | Regression tests. `ok <name>` per case, then `self-test: passed/total passed` | table |
@@ -75,10 +77,10 @@ uv run --no-project python $Q [--project <root>] <command> ...
 |---|---|
 | 0 | Done. For `check`, zero problems |
 | 1 | Refused (one line `refused: ...`), one or more `check` problems, a self-test failure |
-| 2 | Usage or settings error (no root, TOML error, the last name of `queue_dir` is wrong) |
+| 2 | Usage or settings error (no root, TOML error, `queue_dir` or `ledger.open_items` absolute or leaving the root, the last name of `queue_dir` is wrong, `watch.env` not a list of names) |
 | 3 | Another wait holds the listener lock. A second `queue wait` exits with this at once instead of waiting |
 
-What `queue check` looks at: missing sources, a broken hash chain, cards whose copy differs from the events, cards whose reopen condition is met, `promise`s missing from the ledger (only with `ledger.open_items` in the settings; otherwise one note line and no comparison), a `rule` without a submit line, a `rule` for a kind that is not internal, `auto` items that are not internal, have no kind or differ from the rule, `auto` under a withdrawn rule, `submit`s that did not change a card's state (not an open waiting card, a different hash, a second one, a different choice), running without a submit or `say` decision, `say`s not counted as decisions (missing option or different hash), owning session names in option text, cards running without a result, heavy cards with empty evidence, `forward`s without a rule id or `routes` row, `forward`s under a withdrawn rule, `forward`s by a rule that is not `forward` or a `routes` row other than the rule's, and `forward`s whose risk is not internal.
+What `queue check` looks at: missing sources, a broken hash chain, `add` lines with a card id that breaks the id rule or repeats (`id`; such a line never becomes a card or a copy), cards whose copy differs from the events, cards whose reopen condition is met, `promise`s missing from the ledger (only with `ledger.open_items` in the settings; otherwise one note line and no comparison), a `rule` without a submit line, a `rule` for a kind that is not internal, `auto` items that are not internal, have no kind or differ from the rule, `auto` under a withdrawn rule, `submit`s that did not change a card's state (not an open waiting card, a different hash, a second one, a different choice), running without a submit or `say` decision, `say`s not counted as decisions (missing option or different hash), owning session names in option text, cards running without a result, heavy cards with empty evidence, `forward`s without a rule id or `routes` row, `forward`s under a withdrawn rule, `forward`s by a rule that is not `forward` or a `routes` row other than the rule's, and `forward`s whose risk is not internal.
 
 Every write takes the queue folder lock (`.lock`, `fcntl.flock`). The lock is released when the process dies. Every write rewrites the `cards/<id>.json` copies; the Orca panel reads cards not in front of the person from there.
 
@@ -88,7 +90,7 @@ Every write takes the queue folder lock (`.lock`, `fcntl.flock`). The lock is re
 
 1. Wake lines after the handled position: `in`, `changed`, `submit`, `ask`, `pin`, `reroute`, a `note` corrected by the person, and `status` watch-stopped. Lines the hub wrote are skipped
 2. Date conditions: a done card's `reopen[].date` or a held card's `hold.until` has passed with no `reopen` since
-3. Watch commands: every `every`, write `targets.json` and run the command with it in `QUEUE_TARGETS`. If it exceeds `timeout` or exits non-zero, record `status` (`watch-stopped`) once and run it again next cycle. When it works again, `status` (`watch-resumed`)
+3. Watch commands, only when the trust record matches the current commands and `env` names (`trust-watch`). Otherwise the wait prints the commands and the `trust-watch` line to standard error once and waits without them. Every `every`, write `targets.json` and run the command with it in `QUEUE_TARGETS`, with only PATH, HOME, LANG, QUEUE_TARGETS and the names in `env` in its environment. If it exceeds `timeout` or exits non-zero, record `status` (`watch-stopped`) once and run it again next cycle. When it works again, `status` (`watch-resumed`)
 4. `--max` seconds have passed
 
 The printed line has four tab-separated fields.

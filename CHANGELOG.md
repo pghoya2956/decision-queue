@@ -8,9 +8,19 @@ The first public release. Decision Queue was developed inside a private plugin c
 - The queue tool stores English values (`choice`, `internal`, `done` and so on) and prints English. Logs written by earlier versions with Korean values are read as before, and their option hashes stay valid.
 - Times use the machine's local time zone instead of a fixed one.
 - The panel speaks English and Korean, following Orca's UI language, with a Language setting to override it. Worker messages and notifications follow the panel.
-- The panel finds the queue tool in the `tool` setting, then inside the queue project (`skills/decision-queue/scripts/queue.py`, then the older path), then in the Claude Code and Codex plugin caches (`~/.claude`, `~/.claude-*`, `~/.codex`). Without it, the panel shows the two install lines.
+- The panel finds the queue tool in the `tool` setting, then in the Claude Code and Codex plugin caches (`~/.claude`, `~/.claude-*`, `~/.codex`). Without it, the panel shows the two install lines.
 - The panel remembers a queue picked under Other projects in its storage (new capability `storage:own`) and moves away from it only when the workspace id changes to one that matches another queue. A `workspace.changed` without an id makes it read the context again. Both work around paired Orca hosts that do not report focus changes.
 - Queues without an event log are left out of Other projects.
 - Fixed: the panel's Source section was always empty, because the worker read `context.quote` as a string instead of `{ text, link }`.
 - `examples/make_demo.py` builds a demo queue, and `panel.check.ts` renders it in both languages.
 - Four hub behaviour evals ship in `evals/`.
+
+### Security
+
+- The panel never runs a queue tool that sits inside a queue project, so opening a cloned repository does not run its code. Use the `tool` setting for a working copy.
+- Watch commands from the settings file run only after a person records trust with `queue trust-watch` (stored outside the repository, by project path and command hash). Their environment is limited to PATH, HOME, LANG, `QUEUE_TARGETS` and the names in the new `watch.env` setting.
+- A card id that breaks the id rule is refused when the log is read (`queue check` reports it as `id`), and card copies are written and removed only inside `cards/`.
+- `queue_dir` and `ledger.open_items` must be relative paths that stay under the project root.
+- A broken hash chain prints one warning on every read. The README has a threat model.
+- The panel checks the SSH target on every call, wherever it came from, puts `--` before it, and accepts only an absolute path or `ssh` for the ssh executable.
+- The panel checks card ids, option keys and hashes before calling the queue tool, and passes them after `--`.
