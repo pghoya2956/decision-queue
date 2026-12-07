@@ -1,6 +1,6 @@
 // Runs the worker with a real child_process, with a fake script in place of the queue tool (it logs its arguments).
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
@@ -26,6 +26,8 @@ const ORDER = {
 const fakeTool = (order: unknown) => `import json, sys, pathlib
 a = sys.argv[1:]
 log = pathlib.Path(a[a.index("--project") + 1]) / "calls.log"
+import os
+log.with_name("cwd.txt").write_text(os.getcwd())
 with open(log, "a") as f:
     f.write(" ".join(a[2:]) + "\\n")
 cmd = a[2]
@@ -51,14 +53,15 @@ const FAKE = fakeTool(ORDER)
 const FAKE_SSH = (log: string, bin: string, home: string) => `#!/bin/bash
 printf '%s\n' "\${@: -2:1}" >> ${JSON.stringify(log)}
 printf '%s\n' "\${@: -3:1}" >> ${JSON.stringify(log + '.before')}
+printf '%s ' "\${@:1:\$#-1}" >> ${JSON.stringify(log + '.args')}; printf '\n' >> ${JSON.stringify(log + '.args')}
 export PATH=${JSON.stringify(bin)}:$PATH
 export HOME=${JSON.stringify(home)}
 eval "\${@: -1}"
 `
 
 /** Put a queue tool in a plugin cache under home, as Claude Code installs it */
-async function cacheTool(home: string, body: string, plugin = 'decision-queue', v = '0.4.0'): Promise<string> {
-  const dir = join(home, '.claude/plugins/cache/mkt', plugin, v, 'skills/decision-queue/scripts')
+async function cacheTool(home: string, body: string, v = '0.4.0'): Promise<string> {
+  const dir = join(home, '.claude/plugins/cache/decision-queue/decision-queue', v, 'skills/decision-queue/scripts')
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, 'queue.py'), body)
   return join(dir, 'queue.py')
@@ -73,6 +76,10 @@ async function project(withCards: boolean): Promise<string> {
   if (withCards) {
     await writeFile(join(root, '.decision-queue/cards/c1.json'), JSON.stringify({ id: 'c1', status: 'waiting', title: 'First card' }))
     await writeFile(join(root, '.decision-queue/cards/d1.json'), JSON.stringify({ id: 'd1', status: 'done', title: 'A finished card', kind: 'choice', result: { at: '2026-12-05T10:00:00+09:00' } }))
+    // A link among the copies is never read: it could show any JSON file on the machine
+    const outside = join(await mkdtemp(join(tmpdir(), 'dq-outside-')), 'secret.json')
+    await writeFile(outside, JSON.stringify({ id: 'leak', status: 'done', title: 'outside file' }))
+    await symlink(outside, join(root, '.decision-queue/cards/leak.json'))
   }
   return root
 }
@@ -120,6 +127,8 @@ test('finds queue projects, reads cards, and sends submits and questions through
   assert.equal(v.cards[0].options[1].recommended, true)
   assert.equal(v.cards[0].thread[0].from, 'hub')
   assert.deepEqual(v.others, [{ id: 'd1', title: 'A finished card', kind: 'choice', status: 'done', at: '2026-12-05T10:00:00+09:00' }])
+  // The queue tool runs from the home folder, so uv reads no settings from the project (and gets --no-config)
+  assert.equal(await realpath(await readFile(join(root, 'cwd.txt'), 'utf8')), await realpath(homedir()))
 
   const s = (await worker.request('dq.submit', { root, id: 'c1', choice: 'b', hash: HB })) as any
   assert.equal(s.ok, true)
@@ -155,21 +164,25 @@ test('finds queue projects, reads cards, and sends submits and questions through
   }
 })
 
-test('cache: the highest decision-queue version wins, then session; non-numeric folders are skipped', () => {
-  const at = (root: string, plugin: string, v: string) => `${root}/plugins/cache/mkt/${plugin}/${v}/skills/decision-queue/scripts/queue.py`
-  assert.equal(main.newestCached([at('/h/.claude', 'session', '0.99.1'), at('/h/.claude-work', 'session', '0.101.1'), at('/h/.claude', 'session', 'latest')]), at('/h/.claude-work', 'session', '0.101.1'))
-  assert.equal(main.newestCached([at('/h/.claude', 'session', 'latest')]), '')
-  // decision-queue beats the older session plugin even when session has a higher version
+test('cache: only the decision-queue marketplace counts, highest numeric version first', () => {
+  const at = (root: string, mkt: string, plugin: string, v: string) => `${root}/plugins/cache/${mkt}/${plugin}/${v}/skills/decision-queue/scripts/queue.py`
+  const dq = (root: string, v: string) => at(root, 'decision-queue', 'decision-queue', v)
+  assert.equal(main.newestCached([dq('/h/.claude', '0.99.1'), dq('/h/.claude-work', '0.101.1'), dq('/h/.claude', 'latest')]), dq('/h/.claude-work', '0.101.1'))
+  assert.equal(main.newestCached([dq('/h/.claude', 'latest')]), '')
+  // A plugin of the same name from another marketplace, and the older session plugin, are never picked
   assert.equal(
-    main.newestCached([at('/h/.claude', 'session', '0.105.0'), at('/h/.codex', 'decision-queue', '0.4.0'), at('/h/.claude', 'decision-queue', '0.3.9')]),
-    at('/h/.codex', 'decision-queue', '0.4.0')
+    main.newestCached([at('/h/.claude', 'other-mkt', 'decision-queue', '99.0'), at('/h/.claude', 'old-mkt', 'session', '0.105.0'), dq('/h/.codex', '0.4.0')]),
+    dq('/h/.codex', '0.4.0')
   )
+  assert.equal(main.newestCached([at('/h/.claude', 'other-mkt', 'decision-queue', '99.0')]), '')
+  assert.ok(!main.probeScript(['/a'], '', '').includes('cache/*/'), 'the probe names the marketplace')
+  const at2 = (root: string, plugin: string, v: string) => at(root, 'decision-queue', plugin, v)
   // The tool setting first, then the cache. A copy inside the queue project is never chosen: opening a cloned
   // repository must not run code that came with it
   const probe = (lines: string[]) => main.readProbe(lines.join('\n')).projects.map((p) => p.tool)
-  const c = `C\t${at('/h/.claude', 'decision-queue', '0.4.0')}`
+  const c = `C\t${at2('/h/.claude', 'decision-queue', '0.4.0')}`
   assert.deepEqual(probe(['S\t/s/queue.py', c, 'P\t/a']), ['/s/queue.py'])
-  assert.deepEqual(probe([c, 'P\t/a\t1', 'P\t/b\t', 'P\t/c\t2']), Array(3).fill(at('/h/.claude', 'decision-queue', '0.4.0')))
+  assert.deepEqual(probe([c, 'P\t/a\t1', 'P\t/b\t', 'P\t/c\t2']), Array(3).fill(at2('/h/.claude', 'decision-queue', '0.4.0')))
   assert.deepEqual(probe(['P\t/b\t1']), [''])
   assert.ok(!main.probeScript(['/a'], '', '').includes('/a/skills/'), 'the probe does not look inside the project')
 })
@@ -177,15 +190,16 @@ test('cache: the highest decision-queue version wins, then session; non-numeric 
 test('the installed panel finds the queue tool in the Claude Code and Codex plugin caches, and says so when it cannot', async () => {
   const root = await project(false)
   const home = await mkdtemp(join(tmpdir(), 'dq-home-'))
-  const at = (dir: string, plugin: string, v: string) => join(home, dir, 'plugins/cache/mkt', plugin, v, 'skills/decision-queue/scripts')
-  for (const [dir, plugin, v, body] of [
-    ['.claude', 'session', '0.105.0', 'import sys; sys.exit(9)'],
-    ['.claude-work', 'decision-queue', '0.3.0', 'import sys; sys.exit(9)'],
-    ['.codex', 'decision-queue', '0.4.0', FAKE],
-    ['.claude', 'decision-queue', 'latest', 'import sys; sys.exit(9)']
+  const at = (dir: string, mkt: string, plugin: string, v: string) => join(home, dir, 'plugins/cache', mkt, plugin, v, 'skills/decision-queue/scripts')
+  for (const [dir, mkt, plugin, v, body] of [
+    ['.claude', 'other-mkt', 'decision-queue', '99.0', 'import sys; sys.exit(9)'],
+    ['.claude', 'old-mkt', 'session', '0.105.0', 'import sys; sys.exit(9)'],
+    ['.claude-work', 'decision-queue', 'decision-queue', '0.3.0', 'import sys; sys.exit(9)'],
+    ['.codex', 'decision-queue', 'decision-queue', '0.4.0', FAKE],
+    ['.claude', 'decision-queue', 'decision-queue', 'latest', 'import sys; sys.exit(9)']
   ] as const) {
-    await mkdir(at(dir, plugin, v), { recursive: true })
-    await writeFile(join(at(dir, plugin, v), 'queue.py'), body)
+    await mkdir(at(dir, mkt, plugin, v), { recursive: true })
+    await writeFile(join(at(dir, mkt, plugin, v), 'queue.py'), body)
   }
   const host = (extra: string) =>
     mockHost({
@@ -306,7 +320,7 @@ async function remoteSetup(): Promise<{ remote: string; ssh: string }> {
   const rhome = join(remote, 'remote-home')
   await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin, rhome))
   await chmod(ssh, 0o755)
-  await cacheTool(rhome, FAKE, 'session', '0.105.0')
+  await cacheTool(rhome, FAKE)
   return { remote, ssh }
 }
 
@@ -675,5 +689,34 @@ test('the worker checks id, choice and hash from the panel before calling the qu
     assert.ok(calls.every((c: string) => !c.startsWith('submit') && !c.startsWith('event')), calls.join(' | '))
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('the ssh connection socket lives in ~/.ssh, and without ~/.ssh no shared connection is used', async () => {
+  const before = process.env.HOME
+  try {
+    for (const withSsh of [true, false]) {
+      const { remote, ssh } = await remoteSetup()
+      const home = await mkdtemp(join(tmpdir(), 'dq-ssh-home-'))
+      if (withSsh) await mkdir(join(home, '.ssh'))
+      process.env.HOME = home
+      const host = mockHost({
+        capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+        settings: { tool: '', uv: '', remoteUv: '/opt/homebrew/bin/uv', remoteSsh: 'b-host', sshBin: ssh, extraRoots: '' },
+        results: { 'workspace.list': { workspaces: [], truncated: false }, ...STATUS }
+      })
+      const worker = await mountWorker(main, { host })
+      try {
+        assert.equal(((await worker.request('dq.list')) as any).queues.length, 1)
+      } finally {
+        await worker.deactivate()
+      }
+      const args = await readFile(join(remote, 'ssh-targets.log.args'), 'utf8')
+      assert.ok(!args.includes('/tmp/'), args)
+      if (withSsh) assert.ok(args.includes('ControlPath=~/.ssh/dq-orca-%C') && args.includes('ControlMaster=auto'), args)
+      else assert.ok(!args.includes('ControlMaster') && !args.includes('ControlPath'), args)
+    }
+  } finally {
+    process.env.HOME = before
   }
 })

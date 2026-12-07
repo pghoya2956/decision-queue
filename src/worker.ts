@@ -9,15 +9,16 @@
 //
 // Orca copies a plugin's files when it installs it, so the worker cannot find the queue tool from its own place.
 // One shell call on the queue's machine looks, in order, at (1) the `tool` setting, (2) the Claude Code and Codex
-// plugin caches (~/.claude, ~/.claude-*, ~/.codex or $CODEX_HOME): the newest decision-queue version, else the
-// newest of the older session plugin. It never runs a copy inside the queue project: opening a cloned repository
+// plugin caches (~/.claude, ~/.claude-*, ~/.codex or $CODEX_HOME): the newest version of this plugin from this
+// repository's marketplace (CACHE_DIR). It never runs a copy inside the queue project: opening a cloned repository
 // must not run code that came with it. uv comes from the setting, /opt/homebrew/bin/uv, ~/.local/bin/uv, then PATH.
 //
 // Values from the panel and from settings are checked before they reach a command line: card ids, option keys and
 // hashes by form, with -- before positional values, and the SSH target and ssh executable before ssh starts.
 import { spawn } from 'node:child_process'
-import { hostname } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { homedir, hostname } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { STRINGS, type Lang, type Strings } from './i18n.ts'
 import type { Card, Flow, NeedsPerson, QueueSummary, QueueView, Row } from './protocol'
@@ -37,8 +38,9 @@ const OPTION_KEY = /^[^\s-]\S{0,63}$/
 const HASH = /^[0-9a-f]{64}$/
 const LISTEN_FRESH_S = 10
 const TOOL_IN_CACHE = 'skills/decision-queue/scripts/queue.py'
-/** Plugin names whose cache may hold the tool, preferred first. session is the plugin it came from before 0.4.0 */
-const CACHE_PLUGINS = ['decision-queue', 'session']
+/** The only cache folder trusted: this plugin from this repository's marketplace (.claude-plugin/marketplace.json). A
+ * plugin of the same name from another marketplace may carry any code; a tool elsewhere goes in the tool setting */
+const CACHE_DIR = 'plugins/cache/decision-queue/decision-queue'
 const SEP = '\u001e'
 
 type Run = { code: number; stdout: string; stderr: string }
@@ -85,26 +87,23 @@ export function toCard(c: any): Card {
 }
 
 /**
- * The queue.py to use among plugin cache paths: the highest decision-queue version, else the highest session
- * version. Versions compare number by number (0.101.1 > 0.99.1); folders that are not numeric versions are skipped
+ * The queue.py to use among plugin cache paths: the highest version under CACHE_DIR. Versions compare number by
+ * number (0.101.1 > 0.99.1); folders that are not numeric versions and other marketplaces are skipped
  */
 export function newestCached(paths: string[]): string {
   const higher = (a: number[], b: number[]) => {
     for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
     return false
   }
-  for (const plugin of CACHE_PLUGINS) {
-    let best: { key: number[]; path: string } | null = null
-    const re = new RegExp(`/${plugin}/([^/]+)/skills/decision-queue/scripts/queue\\.py$`)
-    for (const path of paths) {
-      const m = path.match(re)
-      if (!m || !/^\d+(\.\d+)*$/.test(m[1]!)) continue
-      const key = m[1]!.split('.').map(Number)
-      if (!best || higher(key, best.key)) best = { key, path }
-    }
-    if (best) return best.path
+  let best: { key: number[]; path: string } | null = null
+  const re = new RegExp(`/${CACHE_DIR}/([^/]+)/skills/decision-queue/scripts/queue\\.py$`)
+  for (const path of paths) {
+    const m = path.match(re)
+    if (!m || !/^\d+(\.\d+)*$/.test(m[1]!)) continue
+    const key = m[1]!.split('.').map(Number)
+    if (!best || higher(key, best.key)) best = { key, path }
   }
-  return ''
+  return best?.path ?? ''
 }
 
 /**
@@ -114,7 +113,7 @@ export function newestCached(paths: string[]): string {
 export function probeScript(paths: string[], tool: string, uv: string): string {
   const home = (v: string) => `$(x ${q(v)})`
   const dirs = ['"$HOME"/.claude', '"$HOME"/.claude-*', '"$HOME"/.codex', '"${CODEX_HOME:-$HOME/.codex}"']
-  const caches = dirs.flatMap((d) => CACHE_PLUGINS.map((p) => `${d}/plugins/cache/*/${p}/*/${TOOL_IN_CACHE}`)).join(' ')
+  const caches = dirs.map((d) => `${d}/${CACHE_DIR}/*/${TOOL_IN_CACHE}`).join(' ')
   return [
     `x() { case "$1" in '~/'*) printf '%s' "$HOME/\${1#'~/'}" ;; *) printf '%s' "$1" ;; esac; }`,
     `t=${home(tool)}; [ -n "$t" ] && [ -f "$t" ] && printf 'S\\t%s\\n' "$t"`,
@@ -267,6 +266,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** Run a shell script on this machine (empty ssh) or the SSH target. input is standard input */
+  /** A shared ssh connection, with its socket in the person's own ~/.ssh (ssh expands ~). Without ~/.ssh, none */
+  const shared = (): string[] =>
+    existsSync(join(homedir(), '.ssh')) ? ['-o', 'ControlMaster=auto', '-o', 'ControlPath=~/.ssh/dq-orca-%C', '-o', 'ControlPersist=120'] : []
+
   async function sh(ssh: string, script: string, input = ''): Promise<Run> {
     // Every SSH target is checked here, whichever way it came in (panel field, settings screen, settings file)
     if (ssh && !SSH_NAME.test(ssh)) return { code: 2, stdout: '', stderr: `refused: remoteSsh is not a host name: ${ssh}` }
@@ -275,7 +278,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const argv = ssh
       ? [
           bin,
-          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ControlMaster=auto', '-o', 'ControlPath=/tmp/dq-orca-%C', '-o', 'ControlPersist=120', '--', ssh, `bash -c ${q(script)}`]
+          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', ...shared(), '--', ssh, `bash -c ${q(script)}`]
         ] as const
       : (['/bin/bash', ['-c', script]] as const)
     return new Promise((resolve) => {
@@ -299,8 +302,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function queue(p: Place, args: string[], input = ''): Promise<Run> {
     if (!p.tool) return { code: 127, stdout: '', stderr: S().noTool }
-    const cmd = [p.uv || 'uv', 'run', '--no-project', 'python', p.tool, '--project', p.path, ...args].map(q).join(' ')
-    return sh(p.ssh, `cd ${q(p.path)} && ${cmd}`, input)
+    // Run from the home folder with --no-config, so uv reads no uv.toml or .python-version from the project
+    const cmd = [p.uv || 'uv', 'run', '--no-config', '--no-project', 'python', p.tool, '--project', p.path, ...args].map(q).join(' ')
+    return sh(p.ssh, `cd "$HOME" && ${cmd}`, input)
   }
 
   /** Find queue projects among the workspaces. Each SSH target is asked once */
@@ -399,7 +403,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Cards not in front of the person come from the copies the tool writes (cards/<id>.json). Read only
   async function others(p: Place): Promise<Row[]> {
-    const r = await sh(p.ssh, `for f in ${q(p.path + '/.decision-queue/cards')}/*.json; do [ -f "$f" ] && cat "$f" && printf '${SEP}'; done; true`)
+    // Links are skipped (the folder and each copy): one could point at any JSON file on the machine
+    const d = q(p.path + '/.decision-queue/cards')
+    const r = await sh(p.ssh, `[ -L ${d} ] || for f in ${d}/*.json; do [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" && printf '${SEP}'; done; true`)
     return toRows(r.stdout)
   }
 

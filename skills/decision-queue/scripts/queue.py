@@ -467,11 +467,19 @@ def build(lines, cfg):
     st = {"cards": {}, "inputs": {}, "rules": {}, "chain": [], "events": [], "src": {}, "changed": {},
           "corrections": [], "suggest": {}, "promises": [], "autos": [], "forwards": [],
           "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": [],
-          "id_issues": []}
+          "id_issues": [], "line_issues": []}
     cards, inputs, rules = st["cards"], st["inputs"], st["rules"]
     prev = None
     for n, line in enumerate(lines, 1):
-        e = normalize_event(json.loads(line))
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            e = None
+        if not isinstance(e, dict):  # Not a JSON object: reported by check as line, skipped here, writes refused
+            st["line_issues"].append(n)
+            prev = line
+            continue
+        e = normalize_event(e)
         if e.get("prev") != (sha(prev) if prev is not None else None):
             st["chain"].append(n)
         prev = line
@@ -852,6 +860,40 @@ class Queue:
         self.cursor_f = self.dir / "cursor"
         self.listening = self.dir / "listening"
         self.targets = self.dir / "targets.json"
+        self.check_links()
+
+    def check_links(self):
+        """The queue folder and everything the tool writes or removes in it must not be a symbolic link: a link
+        planted in a cloned repository would make writes and removals land outside the folder"""
+        no_link(self.dir)
+        if not self.dir.exists():
+            return
+        fixed = [self.dir / n for n in ("cards", "events.jsonl", "cursor", "listening", "targets.json", ".lock", ".listen")]
+        for p in [*fixed, *self.dir.glob("*.tmp"), *self.dir.glob(".watch-*.out")]:
+            no_link(p)
+        cd = self.dir / "cards"
+        if cd.is_dir():
+            for p in cd.iterdir():
+                no_link(p)
+
+    def check_writable(self, st):
+        """Writes need a log that reads cleanly and a queue folder that git does not track"""
+        if st["line_issues"]:
+            raise Refuse(f"the log has a line that is not a JSON object (line {st['line_issues'][0]}), so writes are "
+                         "refused. Run queue check")
+        if st["chain"]:
+            raise Refuse(f"the log's hash chain is broken at line {st['chain'][0]}, so writes are refused. Run queue check")
+        if self.tracked():
+            raise Refuse(f"git tracks files in the queue folder {self.dir}, so writes are refused. Do not commit the "
+                         "queue folder: remove it from the index (git rm -r --cached) and ignore it")
+
+    def tracked(self):
+        try:
+            r = subprocess.run(["git", "-C", str(self.root), "ls-files", "--", str(self.dir)], capture_output=True,
+                               text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return r.returncode == 0 and r.stdout.strip() != ""
 
     def raw(self):
         if not self.events.exists():
@@ -870,7 +912,8 @@ class Queue:
     @contextlib.contextmanager
     def locked(self):
         self.dir.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.dir / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+        no_link(self.dir)
+        fd = os.open(self.dir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -883,6 +926,7 @@ class Queue:
         with self.locked():
             lines = self.raw()
             st = build(lines, self.cfg)
+            self.check_writable(st)
             evs = make(st, len(lines) + 1) or []
             out = []
             if evs:
@@ -929,7 +973,7 @@ class Queue:
             if not p.exists() or p.read_text(encoding="utf-8") != txt:
                 _atomic(p, txt)
         for p in cd.glob("*.json"):
-            if p.name not in keep and p.resolve().parent == real:
+            if p.name not in keep and not p.is_symlink() and p.is_file() and p.resolve().parent == real:
                 p.unlink()
 
 
@@ -946,8 +990,15 @@ def inbox_of(st):
     return inbox
 
 
+def no_link(p):
+    if os.path.islink(p):
+        raise Usage(f"{p} is a symbolic link. The queue folder and the files in it must not be links")
+
+
 def _atomic(p, txt):
     tmp = p.with_name(p.name + ".tmp")
+    no_link(p)
+    no_link(tmp)
     tmp.write_text(txt, encoding="utf-8")
     os.replace(tmp, p)
 
@@ -1236,6 +1287,7 @@ def do_submit(q, cid, choice, hash_, draft=None, by="pane", note=None):
 
 def do_ack(q, n):
     with q.locked():
+        q.check_writable(q.state())
         total = len(q.raw())
         if n < 0 or n > total:
             raise Refuse(f"line number out of range: {n} (log has {total} lines)")
@@ -1303,6 +1355,8 @@ def do_check(q, notes=None):
     add = lambda k, t, d: probs.append((k, str(t), d))
     for n in st["chain"]:
         add("chain", n, "previous line hash (prev) does not match. A line edited or inserted outside the tool")
+    for n in st["line_issues"]:
+        add("line", n, "not a JSON object. A line written outside the tool; skipped when reading")
     for x in st["id_issues"]:
         add("id", x["n"], f"add line with a bad or repeated card id, not read as a card: {one_line(repr(x['id']), 60)}")
     cd = q.dir / "cards"
@@ -1442,7 +1496,7 @@ def trust_store():
 
 
 def watch_digest(watches):
-    return sha(canon([{"cmd": w["cmd"], "env": w["env"]} for w in watches]))
+    return sha(canon([{k: w[k] for k in ("name", "cmd", "env", "every", "timeout")} for w in watches]))
 
 
 def _trust_data():
@@ -1466,15 +1520,27 @@ def watch_listing(q):
 
 
 def do_trust_watch(q):
-    """A person ran this after reading the commands: record their hash for this project outside the repository"""
+    """A person runs this in their own terminal, reads the commands and types yes. Records their hash for this
+    project outside the repository. Without a terminal (an agent's shell) it refuses"""
     if not q.cfg["watch"]:
         raise Refuse("no [[watch]] commands in the settings")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise Refuse("trust-watch needs a person: run it in your own terminal")
+    print(f"watch commands in {q.root / CONF_REL}:")
+    for line in watch_listing(q):
+        print(line)
+    try:
+        answer = input("They will run as you with sh -c. Type yes to trust them: ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != "yes":
+        raise Refuse("not trusted")
     data = _trust_data()
     data[str(q.root)] = {"sha256": watch_digest(q.cfg["watch"]), "at": now_iso()}
     f = trust_store()
     f.parent.mkdir(parents=True, exist_ok=True)
     _atomic(f, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
-    return watch_listing(q)
+    return []
 
 
 def watch_env(w, targets):
@@ -1485,7 +1551,7 @@ def watch_env(w, targets):
 
 def do_wait(q, tick=1.0, max_s=None):
     q.dir.mkdir(parents=True, exist_ok=True)
-    lf = os.open(q.dir / ".listen", os.O_RDWR | os.O_CREAT, 0o644)
+    lf = os.open(q.dir / ".listen", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     try:
         fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -1504,10 +1570,9 @@ def do_wait(q, tick=1.0, max_s=None):
     q.transact(lambda st, n: [] if last_listen(q) == LISTEN_ON else [{"type": "status", "what": LISTEN_ON}])
     trusted = watch_trusted(q)
     if not trusted:
-        me = Path(__file__).resolve()
         print("\n".join(["watch commands in the settings are new or changed and not trusted, so they did not run:",
                          *watch_listing(q),
-                         f"after reading them, a person runs: uv run --no-project python {me} --project {q.root} trust-watch"]),
+                         "a person approves them by running trust-watch for this project in their own terminal"]),
               file=sys.stderr, flush=True)
     watches = {w["name"]: {"w": w, "p": None, "next": 0.0, "start": 0.0, "out": None}
                for w in (q.cfg["watch"] if trusted else [])}
@@ -1529,6 +1594,7 @@ def do_wait(q, tick=1.0, max_s=None):
                 if s["p"] is None and mono >= s["next"]:
                     _atomic(q.targets, json.dumps(targets_of(st), ensure_ascii=False, indent=1) + "\n")
                     s["out"] = q.dir / f".watch-{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.out"
+                    no_link(s["out"])
                     s["p"] = subprocess.Popen(["sh", "-c", w["cmd"]], stdout=open(s["out"], "w"),
                                               stderr=subprocess.DEVNULL, start_new_session=True,
                                               env=watch_env(w, q.targets),
@@ -1779,6 +1845,35 @@ def self_test(keep=None):
         n = raw_append(p, {"type": "submit", "id": cid, "choice": choice, "hash": h, "by": "orca-panel"})
         raw_append(p, {"type": "received", "id": cid, "of": n})
         return n
+
+    def tty_trust(p, answer="yes"):
+        """Run trust-watch on a pseudo terminal, as a person in their own terminal would, typing answer"""
+        import pty
+        import select
+        mfd, sfd = pty.openpty()
+        e = {**os.environ, "DQ_NOW": NOW, "XDG_CONFIG_HOME": str(td / "xdg")}
+        pr = subprocess.Popen([sys.executable, str(me), "--project", str(p), "trust-watch"], stdin=sfd, stdout=sfd,
+                              stderr=sfd, env=e)
+        os.close(sfd)
+        out, sent, t0 = b"", False, time.monotonic()
+        while time.monotonic() - t0 < 20:
+            r, _, _ = select.select([mfd], [], [], 0.1)
+            if r:
+                try:
+                    chunk = os.read(mfd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+            if not sent and b"yes" in out:
+                os.write(mfd, (answer + "\n").encode())
+                sent = True
+            if pr.poll() is not None and not r:
+                break
+        pr.wait(timeout=10)
+        os.close(mfd)
+        return pr.returncode, out.decode("utf-8", "replace")
 
     # ── Log basics ──
     @case("event-clock-and-chain")
@@ -2449,7 +2544,7 @@ def self_test(keep=None):
 
     def watch_proj(cmd, every="0.2s", timeout="5s", extra=""):
         p = proj(f'[[watch]]\nname = "w"\ncmd = """{cmd}"""\nevery = "{every}"\ntimeout = "{timeout}"\n{extra}')
-        assert run(p, "trust-watch").returncode == 0
+        assert tty_trust(p)[0] == 0
         return p
 
     @case("watch-targets-file")
@@ -3165,7 +3260,7 @@ def self_test(keep=None):
         r1 = run(p, "wait", "--tick", "0.05", "--max", "0.6")
         before = (p / "ran.flag").exists()
         notice = [l for l in r1.stderr.splitlines() if "trust-watch" in l]
-        t = run(p, "trust-watch")
+        t = subprocess.CompletedProcess([], tty_trust(p)[0], "", "")
         store = td / "xdg" / "decision-queue" / "trusted-watch.json"
         r2 = run(p, "wait", "--tick", "0.05", "--max", "0.6")
         after = (p / "ran.flag").exists()
@@ -3182,7 +3277,7 @@ def self_test(keep=None):
     def _():
         # The watch child gets PATH, HOME, LANG, QUEUE_TARGETS and only the variables named in watch.env
         p = proj('[[watch]]\nname = "w"\ncmd = "env > env.out"\nevery = "0.1s"\nenv = ["DQ_PASS_ME"]\n')
-        run(p, "trust-watch")
+        tty_trust(p)
         run(p, "wait", "--tick", "0.05", "--max", "0.6", env={"DQ_SECRET_X": "s1", "DQ_PASS_ME": "p1"})
         f = p / "env.out"
         names = {l.split("=", 1)[0] for l in f.read_text().splitlines() if "=" in l} if f.exists() else set()
@@ -3240,6 +3335,89 @@ def self_test(keep=None):
         bad = run(p, "submit", "--hash", h, "--by", "orca-panel", "--", "--by=hub", "a")
         return (r.returncode == 0 and copy_of(p, "c1")["status"] in ("submitted", "received") and bad.returncode == 1
                 and "no such card: --by=hub" in bad.stderr), (r.stderr, bad.stderr)
+
+    # ── Security boundaries, second audit (S1 to S3, S7) ──
+    @case("queue-folder-links-refused")
+    def _():
+        # A link inside the queue folder (cards/, events.jsonl) would let writes and removals follow it outside
+        victim = td / "victim"
+        victim.mkdir()
+        (victim / "keep.json").write_text("{}", encoding="utf-8")
+        (td / "victim.txt").write_text("orig\n", encoding="utf-8")
+        p = proj()
+        qd(p).mkdir()
+        (qd(p) / "cards").symlink_to(victim)
+        r1 = run(p, "in", jf(p, {"via": "watch", "text": "x"}))
+        p2 = proj()
+        qd(p2).mkdir()
+        (qd(p2) / "events.jsonl").symlink_to(td / "victim.txt")
+        r2 = run(p2, "in", jf(p2, {"via": "watch", "text": "x"}))
+        p3 = proj()
+        qin(p3)
+        (qd(p3) / "cards" / "evil.json").symlink_to(victim / "keep.json")
+        r3 = run(p3, "in", jf(p3, {"via": "watch", "text": "y"}))
+        return (r1.returncode == 2 and r2.returncode == 2 and r3.returncode == 2 and "link" in r1.stderr
+                and (victim / "keep.json").exists() and (td / "victim.txt").read_text() == "orig\n"), (
+                    r1.returncode, r1.stderr, r2.returncode, r3.returncode, r3.stderr)
+
+    @case("trust-watch-needs-a-person")
+    def _():
+        toml = '[[watch]]\nname = "w"\ncmd = "touch ran.flag"\nevery = "0.1s"\n'
+        p = proj(toml)
+        piped = run(p, "trust-watch")
+        r1 = run(p, "wait", "--tick", "0.05", "--max", "0.4")
+        no_cmd_line = "uv run" not in r1.stderr and "--project" not in r1.stderr
+        rc_no, _ = tty_trust(p, "no")
+        store = td / "xdg" / "decision-queue" / "trusted-watch.json"
+        refused_no = not store.exists() or str(p.resolve()) not in json.loads(store.read_text(encoding="utf-8"))
+        rc_yes, out = tty_trust(p, "yes")
+        r2 = run(p, "wait", "--tick", "0.05", "--max", "0.4")
+        ran = (p / "ran.flag").exists()
+        (p / "ran.flag").unlink(missing_ok=True)
+        (p / ".agent" / "decision-queue.toml").write_text(toml.replace('"0.1s"', '"0.2s"'), encoding="utf-8")
+        r3 = run(p, "wait", "--tick", "0.05", "--max", "0.4")
+        return (piped.returncode == 1 and "own terminal" in piped.stderr and no_cmd_line and rc_no == 1
+                and refused_no and rc_yes == 0 and "touch ran.flag" in out and ran
+                and not (p / "ran.flag").exists() and "not trusted" in r3.stderr), (
+                    piped.returncode, piped.stderr, r1.stderr, rc_no, rc_yes, out[-300:], ran, r3.stderr)
+
+    @case("broken-log-refuses-writes")
+    def _():
+        p = proj()
+        qin(p)
+        qin(p, text="second")
+        f = qd(p) / "events.jsonl"
+        ls = f.read_text(encoding="utf-8").splitlines()
+        ls[0] = ls[0].replace("please check", "edited outside")
+        f.write_text("\n".join(ls) + "\n", encoding="utf-8")
+        w = run(p, "in", jf(p, {"via": "watch", "text": "x"}))
+        a = run(p, "ack", "1")
+        o = run(p, "order")
+        return (w.returncode == 1 and "check" in w.stderr and a.returncode == 1 and o.returncode == 0
+                and len(f.read_text(encoding="utf-8").splitlines()) == 2), (w.stderr, a.stderr, o.returncode)
+
+    @case("bad-log-line-reported")
+    def _():
+        p = proj()
+        qin(p)
+        with open(qd(p) / "events.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("not json\n[1, 2]\n")
+        o = run(p, "order", "--json")
+        r, probs = checks(p)
+        w = run(p, "in", jf(p, {"via": "watch", "text": "x"}))
+        return (o.returncode == 0 and "Traceback" not in o.stderr and [x[2] for x in probs if x[1] == "line"] == ["2", "3"]
+                and w.returncode == 1), (o.stderr[-300:], probs, w.stderr)
+
+    @case("tracked-queue-refuses-writes")
+    def _():
+        p = proj()
+        qin(p)
+        g = lambda *a: subprocess.run(["git", "-C", str(p), *a], capture_output=True, text=True)
+        g("init", "-q")
+        g("add", "-f", ".decision-queue/events.jsonl")
+        w = run(p, "in", jf(p, {"via": "watch", "text": "x"}))
+        o = run(p, "order")
+        return w.returncode == 1 and "git" in w.stderr and o.returncode == 0, (w.returncode, w.stderr)
 
     # ── Healthy example project (--keep) ──
     if keep:

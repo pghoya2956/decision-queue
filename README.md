@@ -111,13 +111,17 @@ A hub that arms its background wait keeps `claude -p` waiting until `timeout_sec
 
 ## Threat model
 
-Decision Queue is a workflow for collecting a person's decisions, not a security boundary. Agents running under the same account can read and write the queue folder, so a compromised agent can forge records, including lines that look like a person's submit. The hash chain in the event log catches mistakes and edits made outside the tool: `queue check` reports them and every read prints a warning when the chain is broken. It cannot stop a process that recomputes the chain.
+Decision Queue is a workflow for collecting a person's decisions, not a security boundary. Agents running under the same account can read and write the queue folder, so a compromised agent can forge records, including lines that look like a person's submit. The hash chain in the event log catches mistakes and edits made outside the tool: `queue check` reports them, every read prints a warning, and every write is refused until the log is fixed. A line that is not a JSON object is reported the same way. The chain has no key, so it cannot stop a process that recomputes it, and `submit --by` names the caller without proving it.
+
+Do not commit the queue folder (`.decision-queue/`). Someone else's log would arrive with cards that already look approved, so the tool refuses to write while git tracks any file in the queue folder.
 
 What the tool does guard against is a repository you open or a settings value you did not mean to set:
 
-- The panel never runs a queue tool found inside a queue project. It uses the `tool` setting, else the plugin caches.
-- Watch commands in `.agent/decision-queue.toml` run only after you approve them with `queue trust-watch`; a changed command needs approval again. They get only PATH, HOME, LANG and the variables the settings name in `env`.
-- Card ids, `queue_dir` and `ledger.open_items` cannot point outside the project, and SSH targets and option values from the panel or settings are checked before they reach a command line.
+- The panel never runs a queue tool found inside a queue project. It uses the `tool` setting, else this plugin from this repository's marketplace in the plugin caches (`plugins/cache/decision-queue/decision-queue/<version>`). A plugin of the same name from another marketplace is not used; put such a tool in the `tool` setting.
+- Watch commands in `.agent/decision-queue.toml` run only after you approve them with `queue trust-watch` in your own terminal: it shows the commands and records them only when you type `yes`, and it refuses to run without a terminal, so an agent cannot approve them. Any change to a watch entry needs approval again. They get only PATH, HOME, LANG and the variables the settings name in `env`.
+- Card ids, `queue_dir` and `ledger.open_items` cannot point outside the project, and the tool refuses to work when the queue folder or anything it writes or removes there is a symbolic link.
+- The panel runs the queue tool from your home folder with `uv run --no-config`, so uv reads no settings from the project, and keeps its shared ssh connection socket in `~/.ssh`.
+- SSH targets and option values from the panel or settings are checked before they reach a command line.
 
 ## Known limitations
 

@@ -39,7 +39,7 @@ The tool's own output (order reasons, check codes, errors) is English. Write car
 
 ## Hub loop
 
-1. Start: read the settings and run `queue check`. Watch commands in the settings run only after a person approves them with `queue trust-watch`; if `queue wait` prints that they are not trusted, show the person the commands it printed and let them run the line. Never run `trust-watch` yourself. For a card that is running without a result, look at its target value again first. Inside Orca, check that the panel is installed (`orca plugin list`); if not, give the person the install line and use terminal cards meanwhile. Start `queue wait` in the background. If you take Orca mail, arm one mail wait as well.
+1. Start: read the settings and run `queue check`. Watch commands in the settings run only after a person approves them with `queue trust-watch`; if `queue wait` prints that they are not trusted, show the person the commands it printed and ask them to run `trust-watch` in their own terminal. The hub never calls `trust-watch`; it refuses without a person's terminal anyway. For a card that is running without a result, look at its target value again first. Inside Orca, check that the panel is installed (`orca plugin list`); if not, give the person the install line and use terminal cards meanwhile. Start `queue wait` in the background. If you take Orca mail, arm one mail wait as well.
 2. Wake: read the one line the wait printed. `in` goes to reduction; `changed` is a refresh, drop or reopen.
 3. `ask` and `say` are classified by kind (question, decision, direction, feedback). When it cannot be decided for sure, ask back.
 4. A `submit`, or a `say` classified as a decision, runs after the pre-run comparison, or goes to the owning session.

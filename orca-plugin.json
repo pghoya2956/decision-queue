@@ -74,7 +74,7 @@
       {
         "key": "tool",
         "title": "Queue tool path",
-        "description": "Absolute path to queue.py. Empty uses the newest decision-queue version in the Claude Code and Codex plugin caches (~/.claude, ~/.claude-*, ~/.codex). A copy inside a queue project is never run on its own; to use one (for example while developing this plugin), put its path here. Remote workspaces use the same path, else the caches, on their machine",
+        "description": "Absolute path to queue.py. Empty uses the newest version in the Claude Code and Codex plugin caches (~/.claude, ~/.claude-*, ~/.codex) under plugins/cache/decision-queue/decision-queue, this plugin's own marketplace. A copy inside a queue project is never run on its own; to use one (for example while developing this plugin), put its path here. Remote workspaces use the same path, else the caches, on their machine",
         "type": "string",
         "default": ""
       },
