@@ -50,8 +50,18 @@ const focusSeen = atom('')
 const focusRemote = atom(false)
 const remoteSsh = atom('')
 const sshDraft = atom('')
-/** The queue picked under Other projects. Cleared when the workspace changes */
+/**
+ * The queue picked under Other projects, kept in the plugin's storage so it survives closing the panel.
+ * Paired Orca hosts may not report focus changes, so the pick stays until the workspace id really changes to one
+ * that matches another queue (or the person goes back to the project in view)
+ */
 const pinned = atom('')
+/** The stored copy of the pick, read once when the panel opens. Kept apart from pinned so a late storage echo never overrides a newer pick */
+const savedPin = atom('pinnedQueue', '', { persist: 'storage' })
+function pin(root: string): void {
+  set(pinned, root)
+  set(savedPin, root)
+}
 /** The queue to show (decided from the two above) */
 const root = atom('')
 const view = atom<QueueView | null>(null)
@@ -63,7 +73,8 @@ const question = atom('')
 const note = atom<{ ok: boolean; text: string } | null>(null)
 const busy = atom(false)
 
-async function loadList(): Promise<void> {
+/** focusMoved: the workspace id in view changed since the last list */
+async function loadList(focusMoved = false): Promise<void> {
   const r = await plugin.request('dq.list', { focus: read(focus), lang: curLang() })
   set(langSetting, r.language ?? '')
   set(queues, r.queues)
@@ -72,21 +83,23 @@ async function loadList(): Promise<void> {
   set(focusSeen, r.focusSeen ?? '')
   set(focusRemote, r.focusRemote === true)
   set(remoteSsh, r.remoteSsh ?? '')
-  const pick =
-    r.queues.find((q) => q.root === read(pinned)) ??
-    r.queues.find((q) => r.focusRoot && q.root === r.focusRoot) ??
-    r.queues.find((q) => q.project && q.project === r.focusProject)
+  const byFocus =
+    r.queues.find((q) => r.focusRoot && q.root === r.focusRoot) ?? r.queues.find((q) => q.project && q.project === r.focusProject)
+  // A new workspace id that matches another queue replaces the pick. One that matches no queue keeps it
+  if (focusMoved && byFocus && byFocus.root !== read(pinned)) pin('')
+  const pick = r.queues.find((q) => q.root === read(pinned)) ?? byFocus
   if (pick?.root !== read(root)) set(open, '')
   set(root, pick?.root ?? '')
   await loadView()
 }
 
-function onFocus(context: { workspaceId?: string } | null): void {
-  const id = context?.workspaceId ?? ''
-  if (id === read(focus)) return
+/** Paired Orca hosts can send workspace.changed without a workspaceId: then read the context again and judge by that */
+async function onFocus(context: { workspaceId?: string } | null): Promise<void> {
+  let id = context?.workspaceId ?? ''
+  if (!id) id = (await host.call('workspace.readContext').catch(() => null))?.workspaceId ?? ''
+  if (!id || id === read(focus)) return
   set(focus, id)
-  set(pinned, '')
-  void loadList()
+  await loadList(true)
 }
 
 async function loadView(): Promise<void> {
@@ -160,8 +173,9 @@ async function saveSsh(): Promise<void> {
 
 // The panel loads afresh each time it opens (a components panel closes when hidden). setup reads the current workspace each time
 export function setup(ctx: PanelContext): void {
+  set(pinned, read(savedPin))
   ctx.subscriptions.push(plugin.on('dq.changed', () => void loadList()))
-  ctx.subscriptions.push(on('workspace.changed', (e) => onFocus(e.context)))
+  ctx.subscriptions.push(on('workspace.changed', (e) => void onFocus(e.context)))
   void host
     .call('workspace.readContext')
     .then((c) => set(focus, c?.workspaceId ?? ''), () => undefined)
@@ -169,7 +183,8 @@ export function setup(ctx: PanelContext): void {
 }
 
 function Others() {
-  const qs = (read(queues) ?? []).filter((x) => x.root !== read(root))
+  // Queues without an event log yet are left out here; the queue of the project in view shows even when empty
+  const qs = (read(queues) ?? []).filter((x) => x.root !== read(root) && x.hasLog !== false)
   if (qs.length === 0) return null
   return (
     <Stack gap="xs">
@@ -181,7 +196,7 @@ function Others() {
             description={T().otherLine(x.front, x.working)}
             icon="folder"
             onPress={() => {
-              set(pinned, x.root)
+              pin(x.root)
               return loadList()
             }}
           />
@@ -276,7 +291,7 @@ function Board() {
       </Row>
       {read(pinned) && (
         <Button size="sm" variant="ghost" icon="collapse" onPress={() => {
-            set(pinned, '')
+            pin('')
             return loadList()
           }}>
           {T().backToFocus}

@@ -32,6 +32,8 @@ export type QueueSummary = {
   error: string
   /** The queue tool was not found for this queue */
   missingTool?: boolean
+  /** The queue has an event log (.decision-queue/events.jsonl). Queues without one are left out of Other projects */
+  hasLog?: boolean
 }
 /** One card that is not in front of the person (running, done and so on) */
 export type Row = { id: string; title: string; kind: string; status: string; at: string }

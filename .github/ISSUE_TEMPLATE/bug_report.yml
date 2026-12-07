@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in the queue tool, the skill or the Orca panel does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste error lines or `queue check` output if there are any.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest steps. A queue built with `examples/make_demo.py` is a good starting point. Leave out private card text.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: macOS 15.5
+    validations:
+      required: true
+  - type: input
+    id: orca
+    attributes:
+      label: Orca version
+      description: "`orca --version`, or none if you do not use the panel"
+      placeholder: 1.4.291
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      description: The hub's agent, and any agent that adds items
+      placeholder: Claude Code 2.x, Codex 0.x
+    validations:
+      required: true
+  - type: input
+    id: uv
+    attributes:
+      label: uv version
+      description: "`uv --version`"
+      placeholder: uv 0.11.8
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Decision Queue version
+      placeholder: 0.4.0

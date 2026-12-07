@@ -11,7 +11,7 @@ const ORDER = {
     {
       id: 'c1', kind: 'choice', risk: 'internal', title: 'First card', why_now: 'why now',
       source: { who: 'watch', where: 'docs/index.md' },
-      context: { quote: 'source line', checked: [{ fact: 'a fact', how: 'evidence' }], unknown: [{ what: 'unknown' }] },
+      context: { quote: { text: 'source line', link: 'chat://team/1' }, checked: [{ fact: 'a fact', how: 'evidence' }], unknown: [{ what: 'unknown' }] },
       options: [{ key: 'a', label: 'Extend', effect: 'fixes it' }, { key: 'b', label: 'Close', recommended: true, effect: 'moves it' }],
       hashes: { a: 'ha', b: 'hb' }, thread: [{ from: 'hub', text: 'answer' }]
     },
@@ -85,6 +85,7 @@ test('finds queue projects, reads cards, and sends submits and questions through
   assert.equal(list.queues.length, 1)
   assert.equal(list.queues[0].front, 2)
   assert.equal(list.queues[0].listening, false)
+  assert.equal(list.queues[0].hasLog, true)
   assert.deepEqual(list.sessions, [{ name: 'other-task', path: '/nonexistent/other', state: 'permission' }])
   assert.equal(list.queues[0].project, 'proj-h')
   assert.equal(list.queues[0].name, 'app')
@@ -97,6 +98,8 @@ test('finds queue projects, reads cards, and sends submits and questions through
   assert.equal(v.cards[0].title, 'First card')
   assert.equal(v.listening, true)
   assert.equal(v.cards[0].checked[0].how, 'evidence')
+  // context.quote is { text, link } by the card contract
+  assert.equal(v.cards[0].quote, 'source line')
   assert.equal(v.cards[0].options[1].recommended, true)
   assert.equal(v.cards[0].thread[0].from, 'hub')
   assert.deepEqual(v.others, [{ id: 'd1', title: 'A finished card', kind: 'choice', status: 'done', at: '2026-12-05T10:00:00+09:00' }])
@@ -564,6 +567,26 @@ test('one failed order read does not re-notify cards already notified', async ()
     const back = (await worker.request('dq.list')) as any
     assert.equal(back.queues[0].error, '')
     assert.deepEqual(host.callsOf('notifications.show').map((x: any) => x.body), [(host.callsOf('notifications.show')[0] as any).body])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a queue folder without an event log is reported with hasLog false', async () => {
+  const root = await project(false)
+  await rm(join(root, '.decision-queue/events.jsonl'))
+  const tool = join(root, 'fake_queue.py')
+  await writeFile(tool, FAKE)
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+    settings: { tool, uv: '', extraRoots: root, remoteSsh: '' },
+    results: { 'workspace.list': { workspaces: [], truncated: false }, ...STATUS }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    const list = (await worker.request('dq.list')) as any
+    assert.equal(list.queues.length, 1)
+    assert.equal(list.queues[0].hasLog, false)
   } finally {
     await worker.deactivate()
   }

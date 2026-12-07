@@ -11,6 +11,24 @@
   "repository": "https://github.com/pghoya2956/decision-queue",
   "homepage": "https://github.com/pghoya2956/decision-queue",
   "license": "MIT",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Decision Queue in Orca's sidebar: a board of four cards waiting for you, next to one opened card with its evidence and options"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-board.png",
+      "alt": "The board: four cards in the order the queue tool computed, one running and one done"
+    },
+    {
+      "path": "assets/screenshot-card.png",
+      "alt": "One opened card: why now, the facts the hub checked, the options with the recommended one marked, and what choosing does"
+    },
+    {
+      "path": "assets/screenshot-board-ko.png",
+      "alt": "The same board in Korean, following Orca's UI language"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -41,8 +59,16 @@
         "title": "Language",
         "description": "Panel language. Empty follows Orca's UI language (Korean for ko, English otherwise)",
         "type": "string",
-        "enum": ["", "en", "ko"],
-        "enumLabels": ["Follow Orca", "English", "한국어"],
+        "enum": [
+          "",
+          "en",
+          "ko"
+        ],
+        "enumLabels": [
+          "Follow Orca",
+          "English",
+          "한국어"
+        ],
         "default": ""
       },
       {
@@ -105,6 +131,9 @@
     },
     {
       "kind": "notifications:show"
+    },
+    {
+      "kind": "storage:own"
     }
   ]
 }

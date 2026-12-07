@@ -163,7 +163,7 @@ test('shows only the queue of the project in view; other projects are one line e
   await view.press({ type: 'ListItem', label: 'app' })
   assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
   await view.press({ text: 'Back to the project in view' })
-  assert.ok(view.find({ type: 'EmptyState', label: 'This project has no decision queue' }))
+  assert.ok(view.find({ type: 'EmptyState', label: 'This project has no decision queue' }), 'AFTER-BACK ' + view.summary().join(' | '))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -218,4 +218,67 @@ test('when the queue tool is missing, the empty screen shows the two install lin
     assert.deepEqual(view.errors, [])
     await view.unmount()
   }
+})
+
+/** Two queues (app in w1, api in w2) and a workspace w3 with none. ctx is what workspace.readContext answers */
+function twoQueues(ctx: { id: string }, extra: any[] = []) {
+  const projectOf: Record<string, string> = { w1: 'p1', w2: 'p2', w3: 'p3' }
+  const Q = (root: string, name: string, project: string, hasLog = true) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog })
+  const V = (root: string, title: string) => ({ root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', title)], others: [], listening: true, error: '' })
+  return mockHost({
+    results: { 'workspace.readContext': () => ({ workspaceId: ctx.id, branch: 'b', displayName: ctx.id, terminals: [] }) },
+    requests: {
+      'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2'), ...extra], sessions: [], focusProject: projectOf[input?.focus] ?? '' }),
+      'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : V('/b', 'API card'))
+    }
+  })
+}
+
+test('a queue picked under Other projects stays picked after the panel reopens', async () => {
+  const h = twoQueues({ id: 'w1' })
+  const first = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(first.find({ type: 'ListItem', label: 'App card' }), first.summary().join(' | '))
+  await first.press({ type: 'ListItem', label: 'api' })
+  assert.ok(first.find({ type: 'ListItem', label: 'API card' }))
+  await first.unmount()
+  const again = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(again.find({ type: 'ListItem', label: 'API card' }), again.summary().join(' | '))
+  await again.press({ text: 'Back to the project in view' })
+  assert.ok(again.find({ type: 'ListItem', label: 'App card' }))
+  assert.deepEqual(again.errors, [])
+  await again.unmount()
+})
+
+test('the pick moves only when the workspace id changes to one that matches another queue', async () => {
+  const h = twoQueues({ id: 'w1' })
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'api' })
+  // A workspace without a queue keeps the pick (paired hosts can report stale or unrelated ids)
+  await view.emit('workspace.changed', { context: { workspaceId: 'w3', branch: 'b', displayName: 'w3', terminals: [] } })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  // A workspace whose project has a queue moves to it
+  await view.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'b', displayName: 'w1', terminals: [] } })
+  assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
+  await view.press({ text: 'Back to the project in view' }).catch(() => undefined)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('workspace.changed without a workspaceId reads the context again', async () => {
+  const ctx = { id: 'w1' }
+  const view = await mount(panel, { host: twoQueues(ctx), locale: 'en-US' })
+  assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
+  ctx.id = 'w2'
+  await view.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } as any })
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('queues without an event log are left out of Other projects', async () => {
+  const Q = (root: string, name: string, project: string, hasLog: boolean) => ({ root, name, project, front: 0, working: 0, done: 0, listening: true, error: '', hasLog })
+  const view = await mount(panel, { host: twoQueues({ id: 'w1' }, [Q('/c', 'web', 'p9', false)]), locale: 'en-US' })
+  assert.ok(view.find({ type: 'ListItem', label: 'api' }), view.summary().join(' | '))
+  assert.equal(view.find({ type: 'ListItem', label: 'web' }), null)
+  await view.unmount()
 })

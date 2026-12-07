@@ -69,6 +69,7 @@ The panel follows Orca's UI language (English, or Korean when Orca runs in Korea
 | `orca-plugin.json`, `src/` | The Orca panel (worker and components panel) |
 | `.claude-plugin/`, `.codex-plugin/` | Claude Code marketplace and plugin manifests, Codex plugin manifest |
 | `evals/` | Behaviour evals for the hub, run with `claude plugin eval` |
+| `.github/ISSUE_TEMPLATE/` | The bug report form |
 | `examples/` | `make_demo.py` builds a demo queue; `examples/demo` is one, used by `panel.check.ts` |
 
 ## Development
@@ -105,6 +106,25 @@ claude plugin eval . --scaffold --allow-tools Bash Write Edit --case 'decision-q
 ```
 
 A hub that arms its background wait keeps `claude -p` waiting until `timeout_seconds`; grading uses the record up to then. Fixtures use BSD `date -v` and `sed -i ''`, so they run on macOS.
+
+## Known limitations
+
+- When Orca is paired with another Orca to show remote workspaces, `workspace.readContext` and `workspace.changed` may not follow the workspace in view, and `workspace.changed` can arrive without a `workspaceId` ([stablyai/orca#47227](https://github.com/stablyai/orca/issues/47227), [stablyai/orca#48366](https://github.com/stablyai/orca/issues/48366)). The panel works around it: a queue you pick under Other projects is remembered (also across reopening the panel) and is replaced only when the workspace id really changes to one that matches another queue, and an event without an id makes the panel read the context again.
+- The queue folder is local to the machine that holds it. Remote workspaces are read and written over SSH (the "SSH target for remote workspaces" setting).
+
+## Contributing
+
+Issues and pull requests are welcome. For a bug, open an issue with the bug report form: it asks for your OS, Orca version, agent and uv version. Leave private card text out of reports; a queue from `examples/make_demo.py` usually reproduces the problem.
+
+Before opening a pull request, run:
+
+```bash
+uv run --no-project python skills/decision-queue/scripts/queue.py --self-test
+orca plugin types . && orca plugin test . && orca plugin validate . && orca plugin check .
+claude plugin validate .
+```
+
+Behaviour changes to the skill should come with an eval case in `evals/` or a self-test case in `queue.py`, and panel changes with a test in `src/*.test.ts(x)` in both languages when they add text.
 
 ## License
 

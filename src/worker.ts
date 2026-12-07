@@ -60,7 +60,8 @@ export function toCard(c: any): Card {
     whyNow: text(c?.why_now),
     who: text(src.who),
     where: text(src.where),
-    quote: text(ctx.quote),
+    // context.quote is { text, link } by the card contract; a bare string from older cards also reads
+    quote: text(ctx.quote && typeof ctx.quote === 'object' ? ctx.quote.text : ctx.quote),
     checked: (Array.isArray(ctx.checked) ? ctx.checked : [])
       .map((x: any) => ({ fact: text(x?.fact), how: text(x?.how) }))
       .filter((x: { fact: string }) => x.fact),
@@ -364,8 +365,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** Read each log's size and time and the listening marker's age (seconds), once per target */
-  async function signatures(ps: Place[]): Promise<Map<string, { sig: string; listening: boolean }>> {
-    const out = new Map<string, { sig: string; listening: boolean }>()
+  async function signatures(ps: Place[]): Promise<Map<string, { sig: string; listening: boolean; hasLog: boolean }>> {
+    const out = new Map<string, { sig: string; listening: boolean; hasLog: boolean }>()
     const byHost = new Map<string, Place[]>()
     for (const p of ps) byHost.set(p.ssh, [...(byHost.get(p.ssh) ?? []), p])
     for (const [ssh, group] of byHost) {
@@ -382,7 +383,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         const [id, e, age] = line.split('\t')
         if (!id || e === undefined || age === undefined) continue
         const listening = Number(age) >= 0 && Number(age) < LISTEN_FRESH_S
-        out.set(id, { sig: `${e}:${listening}`, listening })
+        out.set(id, { sig: `${e}:${listening}`, listening, hasLog: e !== 'none' })
       }
     }
     return out
@@ -475,6 +476,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           done: v.flow.done,
           listening: v.listening,
           error: v.error,
+          hasLog: s.hasLog,
           ...(v.missingTool ? { missingTool: true } : {})
         }
         seen.set(p.id, { sig: s.sig, summary, front, known: ok || (before?.known ?? false) })
