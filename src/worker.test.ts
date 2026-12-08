@@ -471,6 +471,77 @@ test('two queues with the same project name get the worktree folder name', async
   }
 })
 
+test('a folder workspace is named by its project, not by the folder above it', async () => {
+  // A folder project (not git): workspace.list gives no project name, only projectId, kind folder and the row name
+  const parent = await mkdtemp(join(tmpdir(), 'dq-area-'))
+  const root = join(parent, 'acme-dir')
+  await mkdir(join(root, '.agent'), { recursive: true })
+  await writeFile(join(root, '.agent/decision-queue.toml'), '')
+  await mkdir(join(root, '.decision-queue/cards'), { recursive: true })
+  await writeFile(join(root, '.decision-queue/events.jsonl'), '{}\n')
+  const tool = join(root, 'fake_queue.py')
+  await writeFile(tool, FAKE)
+  const row = { id: 'identity:wt2:local:f1', kind: 'folder', name: 'Acme', projectId: 'repo:u1', project: null, path: root, branch: null, hostId: null }
+  const run = async (results: Record<string, unknown>) => {
+    const host = mockHost({
+      capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+      settings: { tool, uv: '', extraRoots: '', remoteSsh: '' },
+      results: { 'workspace.list': { workspaces: [row], truncated: false }, ...STATUS, ...results }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      return ((await worker.request('dq.list')) as any).queues.map((q: any) => q.name)
+    } finally {
+      await worker.deactivate()
+    }
+  }
+  // project.list names the project
+  assert.deepEqual(await run({ 'project.list': { projects: [{ id: 'repo:u1', name: 'Acme Co', kind: 'folder', hostId: 'local', path: root }], truncated: false } }), ['Acme Co'])
+  // Without project.list, the folder row's own name, never the folder above it
+  assert.deepEqual(await run({ 'project.list': { projects: [], truncated: false } }), ['Acme'])
+  assert.deepEqual(main.projectName({ kind: 'folder', name: '', path: '/w/area/acme' }, new Map()), 'acme')
+  assert.deepEqual(main.projectName({ kind: 'worktree', name: 'feature', project: 'app', path: '/w/app/feature' }, new Map()), 'app')
+  assert.deepEqual(main.projectName({ kind: 'worktree', name: 'feature', path: '/w/app/feature' }, new Map()), 'app')
+})
+
+test('a remote folder workspace is named by that machine\'s project list', async () => {
+  const remote = await project(false)
+  const bin = join(remote, 'fake-bin')
+  await mkdir(bin)
+  await writeFile(join(bin, 'hostname'), '#!/bin/bash\necho other-mac.local\n')
+  const wt = { ok: true, result: { worktrees: [{ id: 'repo-f::' + remote, path: remote, repoId: 'repo-f', projectId: 'repo:u2', displayName: 'Acme' }] } }
+  const pl = { ok: true, result: { projects: [{ id: 'repo:u2', displayName: 'Acme Co', kind: 'folder' }, { id: 'github:me/app', displayName: 'app', kind: 'git' }] } }
+  // The CLI prints JSON over several lines, as the real one does
+  await writeFile(
+    join(bin, 'orca'),
+    `#!/bin/bash\necho "$1 $PPID" >> ${JSON.stringify(join(remote, 'orca-calls.log'))}\ncase "$1" in worktree) cat <<'J'\n${JSON.stringify(wt, null, 2)}\nJ\n;; project) cat <<'J'\n${JSON.stringify(pl, null, 2)}\nJ\n;; esac\n`
+  )
+  await chmod(join(bin, 'hostname'), 0o755)
+  await chmod(join(bin, 'orca'), 0o755)
+  const ssh = join(remote, 'fake_ssh')
+  const rhome = join(remote, 'remote-home')
+  await writeFile(ssh, FAKE_SSH(join(remote, 'ssh-targets.log'), bin, rhome))
+  await chmod(ssh, 0o755)
+  await cacheTool(rhome, FAKE)
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+    settings: { tool: '', uv: '', remoteUv: '/opt/homebrew/bin/uv', remoteSsh: 'b-host', sshBin: ssh, extraRoots: '' },
+    results: { 'workspace.list': { workspaces: [], truncated: false }, ...STATUS }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    const list = (await worker.request('dq.list')) as any
+    assert.deepEqual(list.queues.map((q: any) => q.name), ['Acme Co'])
+    assert.equal(list.queues[0].project, 'repo-f')
+    // One ssh call (one shell) reads both lists
+    const calls = (await readFile(join(remote, 'orca-calls.log'), 'utf8')).trim().split('\n').map((l) => l.split(' '))
+    assert.deepEqual(calls.map((c) => c[0]), ['worktree', 'project'])
+    assert.equal(calls[0]![1], calls[1]![1])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('cards long in front of the person and cards past their deadline are notified again, once per card', async () => {
   const rang = new Set<string>()
   const now = Date.parse('2026-12-07T12:00:00+09:00')

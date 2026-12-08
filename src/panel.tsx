@@ -335,6 +335,8 @@ function Board() {
   const cards = v?.cards ?? []
   const working = (v?.others ?? []).filter((r) => WORKING.has(r.status))
   const finished = (v?.others ?? []).filter((r) => !WORKING.has(r.status))
+  // A kept pick (focus unknown) lists the other queues right under the line saying why, open, so moving is one press
+  const kept = !!read(pinned) && read(root) === read(pinned) && read(root) !== read(focusRoot)
   return (
     <Stack gap="md">
       <Row justify="between">
@@ -345,9 +347,10 @@ function Board() {
           <Badge>{T().finished(finished.length)}</Badge>
         </Row>
       </Row>
-      {read(pinned) && read(root) === read(pinned) && read(root) !== read(focusRoot) && (
+      {kept && (
         <Stack gap="xs">
           <Text muted size="sm">{T().staleFocus}</Text>
+          <Others />
           <Button size="sm" variant="ghost" icon="collapse" onPress={() => pick('')}>
             {T().backToFocus}
           </Button>
@@ -403,7 +406,7 @@ function Board() {
         </List>
         </Stack>
       )}
-      <Others />
+      {!kept && <Others />}
     </Stack>
   )
 }

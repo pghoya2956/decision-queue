@@ -153,6 +153,37 @@ export function pathOf(id: string): string {
   return i >= 0 ? id.slice(i + 1) : ''
 }
 
+/** Project names by project id, from host API `project.list` (`name`) or the CLI's `orca project list --json` (`displayName`) */
+export function projectNames(rows: unknown): Map<string, { name: string; kind: string }> {
+  const out = new Map<string, { name: string; kind: string }>()
+  for (const p of Array.isArray(rows) ? rows : []) {
+    const id = text(p?.id)
+    const name = text(p?.name) || text(p?.displayName)
+    if (id && !out.has(id)) out.set(id, { name, kind: text(p?.kind) })
+  }
+  return out
+}
+
+/**
+ * A workspace's project name, in order: the project list's name for its projectId, the row's project, the repository
+ * name in a `<provider>:<owner>/<repo>` projectId, then for a folder project (not git) the row's name or the folder's
+ * own name. Only as a last resort the folder above the path: a worktree usually sits under its project's folder, but a
+ * folder project does not
+ */
+export function projectName(
+  w: { projectId?: string | null; project?: string | null; kind?: string | null; name?: string | null; path: string },
+  projects: Map<string, { name: string; kind: string }>
+): string {
+  const pid = text(w.projectId)
+  const known = projects.get(pid)
+  if (known?.name) return known.name
+  if (text(w.project)) return text(w.project)
+  const tail = pid.includes('/') ? pid.slice(pid.lastIndexOf('/') + 1) : ''
+  if (tail) return tail
+  if (w.kind === 'folder' || known?.kind === 'folder') return text(w.name) || basename(w.path)
+  return basename(dirname(w.path))
+}
+
 /**
  * Queue names. When two queues share a project name, add the worktree folder name (unless it equals the project
  * name). If they still clash, add the machine (SSH target, or "this machine"), then the path. A queue is unique
@@ -310,12 +341,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Find queue projects among the workspaces. Each SSH target is asked once */
   async function findPlaces(): Promise<Place[]> {
     const listed = await orca.host.call('workspace.list', { includeStatus: true }).catch(
-      () => ({ workspaces: [] }) as unknown as { workspaces: { id: string; name: string; path: string; hostId: string | null; projectId?: string | null; project?: string | null; status?: { state: string } }[] }
+      () => ({ workspaces: [] }) as unknown as { workspaces: { id: string; kind?: string; name: string; path: string; hostId: string | null; projectId?: string | null; project?: string | null; status?: { state: string } }[] }
     )
     remoteIds = new Set(listed.workspaces.filter((w) => w.hostId && w.hostId !== 'local').map((w) => w.id))
+    // project.list (host API 1.7, as includeStatus) names folder projects that workspace.list leaves without a project
+    const projects = projectNames(
+      (await orca.host.call('project.list').catch(() => null) as { projects?: unknown } | null)?.projects
+    )
     localWs = listed.workspaces
       .filter((w) => !w.hostId || w.hostId === 'local')
-      .map((w) => ({ id: w.id, path: w.path, project: w.projectId ?? '', projectName: w.project || basename(dirname(w.path)) }))
+      .map((w) => ({ id: w.id, path: w.path, project: w.projectId ?? '', projectName: projectName(w, projects) }))
     const wsOf = new Map<string, Ws>()
     for (const x of localWs) wsOf.set(`\u0000${x.path}`, x)
     sessions = listed.workspaces
@@ -337,26 +372,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     // This Orca may not pass another machine's attached workspaces to plugins, so ask that machine's Orca directly.
     // Skip it when that machine is this one (same hostname)
     if (remote) {
-      const r = await sh(remote, `hostname; export PATH=$PATH:/usr/local/bin:/opt/homebrew/bin; orca worktree list --json 2>/dev/null; true`)
+      // The same ssh call reads that machine's project list after a separator line, for folder project names
+      const r = await sh(
+        remote,
+        `hostname; export PATH=$PATH:/usr/local/bin:/opt/homebrew/bin; orca worktree list --json 2>/dev/null; printf '\\n${SEP}\\n'; orca project list --json 2>/dev/null; true`
+      )
       const cut = r.stdout.indexOf('\n')
       const host = r.stdout.slice(0, cut).trim()
       if (host && host !== hostname()) {
-        let rows: any[] = []
-        try {
-          rows = JSON.parse(r.stdout.slice(cut + 1))?.result?.worktrees ?? []
-        } catch {
-          rows = []
+        const [wt = '', pl = ''] = r.stdout.slice(cut + 1).split(SEP)
+        const parse = (s: string): any => {
+          try {
+            return JSON.parse(s)
+          } catch {
+            return null
+          }
         }
-        for (const x of rows) {
+        const rows: any[] = parse(wt)?.result?.worktrees ?? []
+        const theirs = projectNames(parse(pl)?.result?.projects)
+        for (const x of Array.isArray(rows) ? rows : []) {
           const path = text(x?.path)
           if (!path) continue
-          const pid = text(x?.projectId)
           add(remote, path)
           wsOf.set(`${remote}\u0000${path}`, {
             id: text(x?.id),
             path,
             project: text(x?.repoId),
-            projectName: (pid.includes('/') ? pid.slice(pid.lastIndexOf('/') + 1) : '') || basename(dirname(path))
+            // The CLI row's displayName is the worktree's name; it names the project only for a folder project
+            projectName: projectName({ projectId: text(x?.projectId), name: text(x?.displayName), path }, theirs)
           })
         }
       } else byHost.delete(remote)

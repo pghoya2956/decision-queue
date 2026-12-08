@@ -229,7 +229,7 @@ function twoQueues(ctx: { id: string }, extra: any[] = []) {
     results: { 'workspace.readContext': () => ({ workspaceId: ctx.id, branch: 'b', displayName: ctx.id, terminals: [] }) },
     requests: {
       'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2'), ...extra], sessions: [], focusProject: projectOf[input?.focus] ?? '' }),
-      'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : V('/b', 'API card')),
+      'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : input.root === '/c' ? V('/c', 'Web card') : V('/b', 'API card')),
       'dq.submit': () => ({ ok: true, message: 'Sent.' })
     }
   })
@@ -311,6 +311,39 @@ test('while the focus id stays the same, the picked queue shows with a dim line 
   assert.ok(moved.find({ type: 'EmptyState', label: 'This project has no decision queue' }), moved.summary().join(' | '))
   assert.deepEqual(moved.errors, [])
   await moved.unmount()
+})
+
+test('a kept pick lists the other queues right under the dim line, and pressing one moves there and keeps it', async () => {
+  const ctx = { id: 'w1' }
+  const extra = [{ root: '/c', name: 'web', project: 'p4', front: 3, working: 0, done: 0, listening: true, error: '', hasLog: true }]
+  const h = twoQueues(ctx, extra)
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'api' })
+  // Order in the drawn tree: the dim line, then the other queues (each with its count), then the cards
+  const drawn = JSON.stringify(view.tree())
+  const at = (x: string) => drawn.indexOf(x)
+  const dim = at(STALE_EN)
+  const app = at('"title":"app"')
+  const web = at('"title":"web"')
+  const card = at('"title":"API card"')
+  assert.ok(dim >= 0 && app > dim && web > dim && app < card && web < card, drawn)
+  assert.ok(drawn.includes('"title":"web","description":"My turn 3, running 0"'), drawn)
+  // The same queues are not listed twice under Other projects
+  assert.equal(view.findAll({ type: 'ListItem', label: 'web' }).length, 1, drawn)
+  await view.press({ type: 'ListItem', label: 'web' })
+  assert.ok(view.find({ type: 'ListItem', label: 'Web card' }), view.summary().join(' | '))
+  assert.ok(view.find({ text: STALE_EN }), view.summary().join(' | '))
+  await view.unmount()
+  const again = await mount(panel, { host: h, locale: 'ko-KR' })
+  assert.ok(again.find({ type: 'ListItem', label: 'Web card' }), again.summary().join(' | '))
+  assert.ok(JSON.stringify(again.tree()).includes('"title":"api","description":"내 차례 1, 실행 중 0"'), JSON.stringify(again.tree()))
+  // With the pick matching the workspace in view, the board is as before: no dim line, other queues at the bottom
+  await again.press({ type: 'ListItem', label: 'app' })
+  const plain = JSON.stringify(again.tree())
+  assert.equal(again.find({ text: STALE_KO }), null)
+  assert.ok(plain.indexOf('"title":"App card"') < plain.indexOf('"title":"web"'), plain)
+  assert.deepEqual(again.errors, [])
+  await again.unmount()
 })
 
 test('a tip clears on the next action or a focus change', async () => {

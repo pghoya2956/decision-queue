@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- A queue in a folder project (an Orca project that is not a git repository) is named after its project. Before, it took the name of the folder one level above, because `workspace.list` gives such a workspace no project name. The worker now reads `project.list` (capability `workspace:read`, the same host API version as `includeStatus`) and names a queue, in order, by the project list's name, the workspace's project, the repository in its project id, the folder project's own name, and only then the folder above. Remote workspaces read the other machine's `orca project list --json` in the same ssh call and use the same order.
+- While the panel keeps a picked queue because the workspace in view is unknown, the other queues are listed, open, right under the dim line, each with how many cards wait for you. Pressing one moves there and remembers it as the new pick. Before, the list sat at the bottom of the board, below the cards. When the pick matches the workspace in view, the board is as before.
+
 ## 0.4.1
 
 - The panel follows a focus change: when the workspace id in view really changes, it shows that workspace's queue, or "This project has no decision queue" with the other projects, and forgets the queue picked under Other projects. Before, a workspace without a queue kept the picked queue on screen without saying why.
