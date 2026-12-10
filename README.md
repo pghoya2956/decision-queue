@@ -23,7 +23,7 @@ Then ask your hub session to "open the decision queue". The skill creates `.agen
 The Orca panel is optional. Install it from a release tag, or from the folder Claude Code installed the plugin into (`~/.claude/plugins/cache/decision-queue/decision-queue/<version>`):
 
 ```bash
-orca plugin install https://github.com/pghoya2956/decision-queue/tree/v0.4.2
+orca plugin install https://github.com/pghoya2956/decision-queue/tree/v0.5.0
 ```
 
 Orca prints an approval fingerprint the first time, because the panel runs a worker (it reads workspaces, its own settings and shows notifications). Run the same command again with `--approve <fingerprint>` after reviewing it.

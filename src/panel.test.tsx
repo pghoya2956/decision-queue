@@ -3,9 +3,11 @@ import { langOf, STRINGS } from './i18n.ts'
 import * as panel from './panel'
 
 const CARD = (id: string, title: string) => ({
-  id, kind: 'choice', risk: 'internal', title, whyNow: 'why now', who: 'watch', where: 'docs/index.md', quote: 'source line',
+  id, kind: 'choice', risk: 'internal', title, whyNow: 'why now', whyPerson: id === 'c1' ? 'the owner asked you by name' : '',
+  who: 'watch', where: 'docs/index.md', quote: 'source line',
   checked: [{ fact: 'one fact', how: 'how it was checked' }], unknown: ['unknown'],
-  options: [{ key: 'a', label: 'Extend', recommended: false, effect: 'fixes the expiry' }, { key: 'b', label: 'Close', recommended: true, effect: 'moves it to done' }],
+  options: [{ key: 'a', label: 'Extend', recommended: false, effect: 'fixes the expiry', why: '' },
+    { key: 'b', label: 'Close', recommended: true, effect: 'moves it to done', why: id === 'c1' ? 'nothing links to it any more' : '' }],
   hashes: { a: 'ha', b: 'hb' }, thread: []
 })
 
@@ -73,6 +75,9 @@ test('English: shows the board, opens a card, and submits the choice with its ha
 
   await view.press({ type: 'ListItem', label: 'First card' })
   assert.ok(view.find({ type: 'Card', label: 'First card' }), JSON.stringify(view.tree()).slice(0, 1500))
+  // Why a person decides, and why the recommendation is recommended, show before anything is picked
+  assert.ok(view.find({ text: 'Why you decide: the owner asked you by name' }), view.summary().join(' | '))
+  assert.ok(view.find({ text: 'Why b. Close is recommended: nothing links to it any more' }), view.summary().join(' | '))
 
   await view.select({ label: 'Choice' }, 'b')
   assert.ok(view.find({ text: 'moves it to done' }))
@@ -84,6 +89,9 @@ test('English: shows the board, opens a card, and submits the choice with its ha
 
   await view.press({ text: 'Next card' })
   assert.ok(view.find({ type: 'Card', label: 'Second card' }))
+  // A card from before 0.5.0 has neither field, and neither line shows
+  assert.equal(view.find({ text: /^Why you decide/ }), null)
+  assert.equal(view.find({ text: /is recommended:/ }), null)
   assert.ok(view.find({ text: 'My turn 2/2' }))
   await view.type({ label: 'Note to send with the submit' }, 'why now?')
   await view.press({ text: 'Ask only' })
@@ -110,6 +118,8 @@ test('Korean: a ko locale shows Korean labels and sends lang ko', async () => {
   assert.ok(view.find({ text: /선택, 위험 안쪽/ }), view.summary().join(' | '))
   assert.equal(sent[0].list.lang, 'ko', JSON.stringify(sent))
   await view.press({ type: 'ListItem', label: 'First card' })
+  assert.ok(view.find({ text: '왜 내가 정하나: the owner asked you by name' }), view.summary().join(' | '))
+  assert.ok(view.find({ text: 'b. Close 권장 이유: nothing links to it any more' }), view.summary().join(' | '))
   await view.select({ label: '선택' }, 'b')
   assert.ok(view.find({ type: 'Callout', label: '고르면 하는 일' }), view.summary().join(' | '))
   await view.press({ text: '제출' })

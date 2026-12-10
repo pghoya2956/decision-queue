@@ -67,6 +67,7 @@ export function toCard(c: any): Card {
     risk: text(c?.risk),
     title: text(c?.title),
     whyNow: text(c?.why_now),
+    whyPerson: text(c?.why_person),
     who: text(src.who),
     where: text(src.where),
     // context.quote is { text, link } by the card contract; a bare string from older cards also reads
@@ -79,7 +80,8 @@ export function toCard(c: any): Card {
       key: text(o?.key),
       label: text(o?.label),
       recommended: o?.recommended === true,
-      effect: text(o?.effect)
+      effect: text(o?.effect),
+      why: text(o?.why)
     })),
     hashes: c?.hashes && typeof c.hashes === 'object' ? c.hashes : {},
     thread: (Array.isArray(c?.thread) ? c.thread : []).map((t: any) => ({ from: text(t?.from), text: text(t?.text) }))

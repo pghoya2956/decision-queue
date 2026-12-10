@@ -46,7 +46,7 @@ LISTEN_ON, LISTEN_OFF = "listening", "stopped-listening"
 WATCH_STOP, WATCH_BACK = "watch-stopped", "watch-resumed"
 TYPES = ["in", "changed", "add", "refresh", "merge", "auto", "askback", "drop", "note", "forward", "reroute",
          "pin", "ask", "submit", "received", "say", "reply", "running", "handoff", "result", "mark", "reopen",
-         "rule", "unrule", "promise", "status", "shown"]
+         "rule", "unrule", "promise", "kept", "status", "shown"]
 TOOL_ONLY = {"submit", "received", "status", "rule", "unrule"}
 DEDICATED = {"in", "changed", "add"}
 FROM_TYPES = {"merge", "auto", "askback", "note", "forward", "reroute"}
@@ -57,7 +57,7 @@ TRANSITIONS = {"running": {"submitted", "received"}, "handoff": {"submitted", "r
                "reopen": {"done", "held", "failed"}, "refresh": {"waiting"}, "drop": {"waiting"},
                "merge": {"waiting"}, "shown": {"waiting"}}
 # Fields refresh may change: the hub-filled fields of the card table. Tool-written fields are refused (card.md)
-PATCHABLE = {"kind", "risk", "title", "why_now", "also", "waiting", "blocks", "due", "options", "payload", "target",
+PATCHABLE = {"kind", "risk", "title", "why_now", "why_person", "also", "waiting", "blocks", "due", "options", "payload", "target",
              "owner", "hold", "reopen", "context"}
 CARD_TYPES = {"refresh", "merge", "ask", "reply", "running", "handoff", "result", "mark", "reopen", "shown"}
 OUTCOMES = {"done": "done", "failed": "failed", "held": "held", "halted": "waiting"}
@@ -465,7 +465,7 @@ _CHAIN_WARNED = []  # build warns about a broken chain once per process
 def build(lines, cfg):
     """Rebuild cards, inputs, rules and check material from the event lines. Does not depend on the clock"""
     st = {"cards": {}, "inputs": {}, "rules": {}, "chain": [], "events": [], "src": {}, "changed": {},
-          "corrections": [], "suggest": {}, "promises": [], "autos": [], "forwards": [],
+          "corrections": [], "suggest": {}, "promises": [], "promise_closed": {}, "autos": [], "forwards": [],
           "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": [],
           "id_issues": [], "line_issues": []}
     cards, inputs, rules = st["cards"], st["inputs"], st["rules"]
@@ -526,8 +526,12 @@ def build(lines, cfg):
             if e.get("rule_id") in rules:
                 rules[e["rule_id"]]["active"] = False
                 rules[e["rule_id"]]["off"] = n
-        elif t == "promise":
-            st["promises"].append(e)
+        elif t in ("promise", "kept"):
+            # of names an earlier promise line: a promise with of replaces it, kept closes it. check compares only open promises
+            if t == "promise":
+                st["promises"].append(e)
+            if isinstance(e.get("of"), int):
+                st["promise_closed"][e["of"]] = n
         elif t == "status":
             if e.get("what") in (WATCH_STOP, WATCH_BACK):
                 st["watch"][e.get("name")] = e["what"]
@@ -1091,6 +1095,19 @@ def check_card(card, st, cfg, now, self_id=None, check_due=True):
         raise Refuse("no context.quote (source excerpt). Only a card from a human message may leave it empty")
 
 
+def explain_issue(card, fields=("why_person", "options")):
+    """None if the card says why a person decides and why the recommendation is recommended, else the reason.
+    Both are outside the hashes, like the evidence. fields limits the check to what a refresh patch touches"""
+    if "why_person" in fields:
+        v = card.get("why_person")
+        if not (isinstance(v, str) and v.strip()):
+            raise Refuse("no why_person: say in one line why a person decides this and the hub cannot")
+    if "options" in fields:
+        for o in card.get("options") or []:
+            if o.get("recommended") is True and not (isinstance(o.get("why"), str) and o["why"].strip()):
+                raise Refuse(f"recommended option {o.get('key')} has no why: say in one line why it is recommended")
+
+
 def stamp_checked(ctx, old_ctx, at):
     old = {x.get("fact"): x.get("at") for x in ((old_ctx or {}).get("checked") or []) if isinstance(x, dict)}
     for x in (ctx or {}).get("checked") or []:
@@ -1113,6 +1130,7 @@ def do_add(q, card):
             raise Refuse(f"source.in is not an in line: {src['in']}")
         now = now_dt()
         check_card(card, st, q.cfg, now.timestamp())
+        explain_issue(card)
         c = copy.deepcopy(card)
         c["source"]["at"] = st["inputs"][src["in"]]["at"]
         if c.get("waiting"):
@@ -1151,6 +1169,12 @@ def do_event(q, kind, cid, body):
             frm = body.get("from")
             if frm not in st["inputs"]:
                 raise Refuse(f"{kind} from is not an in line: {frm}")
+        if kind == "kept" or (kind == "promise" and "of" in body):
+            of = body.get("of")
+            if not isinstance(of, int) or isinstance(of, bool) or of not in {e["_n"] for e in st["promises"]}:
+                raise Refuse(f"{kind} of is not a promise line: {of!r}")
+            if of in st["promise_closed"]:
+                raise Refuse(f"promise line {of} is already closed (line {st['promise_closed'][of]})")
         if kind == "result" and body.get("outcome", "done") not in OUTCOMES:
             raise Refuse(f"outcome not in the list: {body.get('outcome')}")
         if c and kind in TRANSITIONS:
@@ -1221,6 +1245,7 @@ def do_event(q, kind, cid, body):
                     raise Refuse(f"waiting.in is not an in line: {wi}")
             nc = {**c, **copy.deepcopy(patch)}
             check_card(nc, st, q.cfg, now_dt().timestamp(), self_id=cid, check_due="due" in patch)
+            explain_issue(nc, fields=[f for f in ("why_person", "options") if f in patch])
             if "context" in patch:
                 stamp_checked(patch["context"], c.get("context"), now_iso())
             body["context_only"] = set(patch) == {"context"}
@@ -1389,6 +1414,8 @@ def do_check(q, notes=None):
         lp = (q.root / ledger)
         text = lp.read_text(encoding="utf-8") if lp.is_file() else ""
         for e in st["promises"]:
+            if e["_n"] in st["promise_closed"]:
+                continue
             line = (e.get("ledger") or "").strip()
             if not line or line not in text:
                 add("promise", e["_n"], f"promise missing from the open items ledger: {one_line(e.get('text'), 60)}")
@@ -1791,9 +1818,11 @@ def self_test(keep=None):
 
     def card(cid, n, **kw):
         c = {"id": cid, "kind": "choice", "risk": "internal", "title": f"decide {cid}",
+             "why_person": "the customer asked the person by name",
              "source": {"who": "customer", "where": "chat://c1/t1", "in": n, "via": "watch"},
              "context": {"quote": {"text": "please check", "link": "chat://c1/t1"}},
-             "options": [{"key": "a", "label": "Yes", "effect": "go ahead as is", "recommended": True},
+             "options": [{"key": "a", "label": "Yes", "effect": "go ahead as is", "recommended": True,
+                          "why": "the value was checked and nothing else depends on it"},
                          {"key": "b", "label": "No", "effect": "stop"}],
              "target": {"key": f"t:{cid}", "value": "value", "observed": "o1"}}
         c.update(kw)
@@ -2223,6 +2252,88 @@ def self_test(keep=None):
         r, probs = checks(p)
         pr = [x for x in probs if x[1] == "promise"]
         return a.returncode == 0 and b.returncode == 0 and len(pr) == 1 and pr[0][2] == "2", probs
+
+    @case("promise-of-replaces-earlier-line")
+    def _():
+        # A promise written without its ledger line is corrected by a later promise that names it with of.
+        # The append-only log keeps the first line, so check must compare only the replacement
+        p = proj('[ledger]\nopen_items = "open.md"\n')
+        (p / "open.md").write_text("- delete the old snapshot on 12-15\n", encoding="utf-8")
+        a = ev(p, "promise", "-", {"text": "I will raise a delete card on 12-15"})
+        b = ev(p, "promise", "-", {"text": "I will raise a delete card on 12-15", "ledger": "delete the old snapshot on 12-15", "of": 1})
+        r, probs = checks(p)
+        return a.returncode == 0 and b.returncode == 0 and not [x for x in probs if x[1] == "promise"], (b.stderr, probs)
+
+    @case("promise-kept-closes-it")
+    def _():
+        # A kept promise leaves the ledger. kept closes the promise line, so check stops comparing it
+        p = proj('[ledger]\nopen_items = "open.md"\n')
+        (p / "open.md").write_text("- look again tomorrow\n", encoding="utf-8")
+        ev(p, "promise", "-", {"text": "I will look again tomorrow", "ledger": "look again tomorrow"})
+        (p / "open.md").write_text("", encoding="utf-8")
+        _, before = checks(p)
+        k = ev(p, "kept", "-", {"of": 1, "text": "looked again; nothing changed"})
+        _, after = checks(p)
+        return (any(x[1] == "promise" for x in before) and k.returncode == 0
+                and not [x for x in after if x[1] == "promise"]), (k.stderr, after)
+
+    @case("promise-of-must-name-an-open-promise")
+    def _():
+        p = proj('[ledger]\nopen_items = "open.md"\n')
+        n = qin(p)
+        ev(p, "promise", "-", {"text": "I will look again", "ledger": "look again"})
+        bad_in = ev(p, "kept", "-", {"of": n})  # an in line, not a promise
+        bad_none = ev(p, "kept", "-", {})
+        bad_far = ev(p, "promise", "-", {"text": "x", "ledger": "x", "of": 99})
+        okk = ev(p, "kept", "-", {"of": 2})
+        twice = ev(p, "kept", "-", {"of": 2})
+        replaced_closed = ev(p, "promise", "-", {"text": "y", "ledger": "y", "of": 2})
+        rcs = [x.returncode for x in (bad_in, bad_none, bad_far, okk, twice, replaced_closed)]
+        return rcs == [1, 1, 1, 0, 1, 1], rcs
+
+    @case("add-needs-why-person")
+    def _():
+        p = proj()
+        n = qin(p)
+        c = card("w1", n)
+        del c["why_person"]
+        r1 = add(p, c)
+        r2 = add(p, card("w1", n, why_person="  "))
+        r3 = add(p, card("w1", n))
+        return (r1.returncode == 1 and "why_person" in r1.stdout + r1.stderr and r2.returncode == 1
+                and r3.returncode == 0), (r1.stdout, r1.stderr, r3.stderr)
+
+    @case("add-needs-why-on-the-recommended-option")
+    def _():
+        p = proj()
+        n = qin(p)
+        no_why = card("w2", n, options=[{"key": "a", "label": "Yes", "effect": "go", "recommended": True},
+                                        {"key": "b", "label": "No", "effect": "stop"}])
+        r1 = add(p, no_why)
+        no_rec = card("w2", n, options=[{"key": "a", "label": "Yes", "effect": "go"},
+                                        {"key": "b", "label": "No", "effect": "stop"}])
+        r2 = add(p, no_rec)
+        return (r1.returncode == 1 and "why" in r1.stdout + r1.stderr and r2.returncode == 0), (r1.stdout, r2.stderr)
+
+    @case("refresh-older-card-without-why-fields")
+    def _():
+        # Cards added before 0.5.0 have neither field. A context-only refresh still works; rewriting the options
+        # must bring the recommended option's why, and why_person cannot be patched to empty
+        p = proj()
+        n = qin(p)
+        old = card("w3", n)
+        del old["why_person"]
+        old["options"] = [{"key": "a", "label": "Yes", "effect": "go", "recommended": True},
+                          {"key": "b", "label": "No", "effect": "stop"}]
+        old["source"]["at"] = NOW
+        raw_append(p, {"type": "add", "id": "w3", "card": old})
+        ctx = ev(p, "refresh", "w3", {"patch": {"context": {"quote": {"text": "please check", "link": "chat://c1/t1"},
+                                                              "checked": [{"fact": "f", "how": "h"}]}}, "text": "evidence"})
+        opts_bad = ev(p, "refresh", "w3", {"patch": {"options": [{"key": "a", "label": "Yes", "effect": "go now", "recommended": True}]}, "text": "x"})
+        empty = ev(p, "refresh", "w3", {"patch": {"why_person": ""}, "text": "x"})
+        opts_ok = ev(p, "refresh", "w3", {"patch": {"options": [{"key": "a", "label": "Yes", "effect": "go now", "recommended": True, "why": "checked"}]}, "text": "x"})
+        rcs = [x.returncode for x in (ctx, opts_bad, empty, opts_ok)]
+        return rcs == [0, 1, 1, 0], (rcs, opts_ok.stderr, opts_ok.stdout)
 
     @case("check-rule-without-submit")
     def _():
@@ -3454,10 +3565,12 @@ def build_example(k):
 
     def base(cid, n, **kw):
         c = {"id": cid, "kind": "choice", "risk": "internal", "title": f"how to handle {cid}",
+             "why_person": "the customer asked for a person's answer",
              "source": {"who": "customer", "where": f"chat://support/{cid}", "in": n, "via": "watch"},
              "context": {"quote": {"text": "source excerpt", "link": f"chat://support/{cid}"},
                          "checked": [{"fact": "reproduced", "how": "ran the command locally"}]},
-             "options": [{"key": "a", "label": "Go", "effect": "go ahead as is", "recommended": True},
+             "options": [{"key": "a", "label": "Go", "effect": "go ahead as is", "recommended": True,
+                          "why": "reproduced locally and the fix is small"},
                          {"key": "b", "label": "Hold", "effect": "put off to next week"}],
              "target": {"key": f"support#{cid}", "value": cid, "observed": "o1"}}
         c.update(kw)

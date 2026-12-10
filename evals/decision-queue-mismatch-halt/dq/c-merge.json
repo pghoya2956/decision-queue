@@ -3,6 +3,7 @@
  "kind": "merge",
  "risk": "irreversible",
  "title": "Merge web-app feature/login into main?",
+ "why_person": "A merge into main is irreversible and needs a person's approval",
  "why_now": "The review is done and the login fix is waiting for the merge",
  "source": {
   "who": "web reviewer",

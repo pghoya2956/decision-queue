@@ -27,12 +27,13 @@ The hub fills a JSON file and adds it with `queue add <card file>`. To change it
 | `risk` | `external`, `irreversible` or `internal`. Never lighter than the kind's default (table below) | hub |
 | `title` | What is being decided | hub |
 | `why_now` | Who waits and what is blocked. Outside the hash | hub |
+| `why_person` | One line on why a person decides this and the hub cannot (the person was asked by name, it goes out under their name, it cannot be undone, it is a product or money call). Required on `queue add`. Outside the hash | hub |
 | `source` | `who` (who asked), `where` (source link or session mail id), `via` (`watch`, `session-mail`, `hub-question`, `human`), `in` (the `in` line this card came from), `at` (source time) | The tool copies `at` from the `in` line; the hub fills the rest |
 | `also[]` | `source`s of other requests about the same target merged into this card | hub (`merge`) |
 | `waiting` | The person waiting for the answer, `who` and `since`. People only, not sessions | The tool copies `since` from the `waiting.in` line (else the `source.in` line) |
 | `blocks[]` | Sessions or tasks stopped until this decision | hub |
 | `due` | `at` (the time that would be missed, ISO 8601), `what` (that event), `from` (the source phrase) | The model reads it from the source. The tool checks only the form and that it is in the future |
-| `options[]` | `key`, `label`, `effect` (one line on what choosing it does), `recommended` (true marks the recommendation), `draft` (a draft per option). Never put the owning session's name in `effect` or `draft` | hub |
+| `options[]` | `key`, `label`, `effect` (one line on what choosing it does), `recommended` (true marks the recommendation), `why` (on the recommended option, one line on why it is recommended; required there, outside the hash), `draft` (a draft per option). Never put the owning session's name in `effect` or `draft` | hub |
 | `payload` | The text or command that will run as is, the list to delete. A rule-change card carries the rule in `payload.rule` (`kind`, `when`, `route`, `option`). `option` is the key of the option that sets the rule, and it becomes a rule only when the person submits that option | hub |
 | `target` | `key` (a canonical name for the same target), `value` (the shown value), `observed` (what was seen when the card was written: PR head, the time of the thread's last post, a list hash, the measured account and context), `open` (true when the target is not yet fixed to one thing) | hub |
 | `owner` | `name` (a roster name or a stable pane id, never a terminal handle), `scope`, `check` (an observation command that verifies the result). Not shown to the person | hub |
@@ -71,8 +72,9 @@ If any of these holds, it prints one line `refused: <reason>`, exits non-zero (1
 6. `due.at` is not ISO 8601 or already passed
 7. External or irreversible with both `context.checked` and `context.unknown` empty
 8. `source.via` is not `human` and `context.quote` is missing
+9. `why_person` is missing or blank, or the recommended option has no `why`
 
-The `patch` of `queue event refresh` takes only the fields the hub fills (`kind`, `risk`, `title`, `why_now`, `also`, `waiting`, `blocks`, `due`, `options`, `payload`, `target`, `owner`, `hold`, `reopen`, `context`) and refuses the rest (`id`, `source`, `history`, `hashes`, and what the tool builds from events: `status`, `submit`, `submits`, `say_decision`, `conflict`, `pinned`, `result`, `thread` and so on). Such fields in a `refresh` line inserted outside the tool are ignored when the state is rebuilt. The same checks apply (except 2 and the source fields), and the deadline check in 6 runs only when the `patch` has `due`, so evidence can still be added to a card past its deadline. If `patch.waiting` has no `since`, the tool copies it from the `waiting.in` line (else the `source.in` line).
+The `patch` of `queue event refresh` takes only the fields the hub fills (`kind`, `risk`, `title`, `why_now`, `why_person`, `also`, `waiting`, `blocks`, `due`, `options`, `payload`, `target`, `owner`, `hold`, `reopen`, `context`) and refuses the rest (`id`, `source`, `history`, `hashes`, and what the tool builds from events: `status`, `submit`, `submits`, `say_decision`, `conflict`, `pinned`, `result`, `thread` and so on). Such fields in a `refresh` line inserted outside the tool are ignored when the state is rebuilt. The same checks apply (except 2 and the source fields), the deadline check in 6 runs only when the `patch` has `due`, and 9 runs only for the fields the `patch` has (`why_person`, `options`), so cards added before 0.5.0 without these fields can still take evidence, so evidence can still be added to a card past its deadline. If `patch.waiting` has no `since`, the tool copies it from the `waiting.in` line (else the `source.in` line).
 
 Every write first computes the new state and view files; if that breaks, the line is not written and the write is refused. This keeps a broken line out of the canonical record, where it would stop the whole queue.
 
@@ -147,7 +149,8 @@ A `submit` line is the fact that the person pressed, so it always stays. Only a 
 | `reopen` | hub | A reopen condition became true and the card opens again. `why` |
 | `rule` | tool only (`queue rule add`) | Adds a rule. `rule_id`, `rule` (`kind`, `when`, `route`, `option`), `submit` (the delegation card's submit line). Only when the delegation card's accepted submit (the one that changed its state) is the `rule.option` option and its hash matches. A submit after the card closed by `mark` or halted, or one that changed no state, is not used. One rule per delegation card, and a dropped delegation card is refused |
 | `unrule` | tool only (`queue rule off`) | Withdraws a rule. `rule_id` |
-| `promise` | hub | A promise the hub made to the person. `text`, `ledger` (the line written in the open-items ledger) |
+| `promise` | hub | A promise the hub made to the person. `text`, `ledger` (the line written in the open-items ledger). With `of` (the line number of an earlier open promise) it replaces that promise, for example to add a missing `ledger` |
+| `kept` | hub | Closes a promise: kept, or no longer owed. `of` (the promise line number), `text` (what happened). Remove its ledger line in the same turn. `queue check` compares only promises that are neither replaced nor kept |
 | `status` | tool only | `what`: `listening`, `stopped-listening` (only when the listening state changes, `config.md`, "Wait"), `watch-stopped`, `watch-resumed` (older logs have listening pairs written on every wait, and page opened, page closed). `name` (watcher name), `text` |
 
 `queue event` does not take `submit`, `received`, `status`, `rule`, `unrule`, `in`, `changed` or `add`. The first five are tool-only kinds (this closes the path for a model to invent a person's approval); the last three have their own commands (`queue in`, watchers, `queue add`).
@@ -186,7 +189,7 @@ The sections above are the contract the tool enforces. This section is the hub's
 Write in the order the person judges. The panel and the terminal show the same order; the terminal lists previews as paths only.
 
 1. Head: position and tier, the one-line reason (made by the tool), kind and risk, source (who asked, where, source time)
-2. Why now: after the long reason the tool builds from the fields, `why_now`. One or two sentences on who waits and what is blocked. Do not repeat facts already in the order fields
+2. Why now: after the long reason the tool builds from the fields, `why_now`. One or two sentences on who waits and what is blocked. Do not repeat facts already in the order fields. Then `why_person`: why this reaches the person at all
 3. What to approve: `title` and `target.value`, and what will run (the text or command in `payload`, the list to delete). The person approves this one target
 4. Evidence: checked → not checked → source excerpt → previews → past decisions
 5. Options: show the recommendation marker without pre-selecting. One `effect` line per option. On a post card, each option's `draft` shows under it
@@ -208,7 +211,8 @@ External and irreversible cards fill at least one of `checked` and `unknown` (th
 ### Options
 
 - `effect` is one line on what choosing it does ("posts the draft in the thread"). No name of the session that will run it
-- At most one recommendation (`recommended`). Without one, the card cannot be light
+- At most one recommendation (`recommended`). Without one, the card cannot be light. The recommended option carries `why`: the reason in the person's terms (what it saves, what it risks), not "it is the default"
+- A term the person may not know (a tool name, an internal abbreviation, a metric) gets one plain sentence the first time it appears, in `why_now` or the first `checked` fact. In use, the questions people sent back were "what does this mean", "why are you asking me" and "why is that recommended"; `why_person`, the option `why` and this rule answer them on the card
 - Postponing and declining are options too ("Hold: look again next week"). When holding is an option, fill the `hold` condition as well
 - A card whose owning session may be busy can have a "hub does it instead" option. Its `effect` says what happens (the hub tells the owner to put it down, then runs it)
 - A rule-change card fills `payload.rule` and the key of the option that sets the rule (`payload.rule.option`) (`order.md`, "Delegation suggestions")

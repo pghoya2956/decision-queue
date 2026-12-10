@@ -1,6 +1,6 @@
 {
  "add_line": 15,
- "added_at": "2026-12-07T05:11:02+00:00",
+ "added_at": "2026-12-11T01:58:19+09:00",
  "also": [],
  "blocks": [],
  "conflict": null,
@@ -26,14 +26,15 @@
    "effect": "pins Node 22 in the CI image",
    "key": "go",
    "label": "Pin Node to 22 in CI",
-   "recommended": true
+   "recommended": true,
+   "why": "Pin Node to 22 in CI"
   }
  ],
  "pinned": null,
  "reopen_last": null,
  "reopened": null,
  "result": {
-  "at": "2026-12-07T05:11:02+00:00",
+  "at": "2026-12-11T01:58:19+09:00",
   "by": "hub",
   "evidence": null,
   "outcome": "done",
@@ -42,7 +43,7 @@
  "risk": "internal",
  "say_decision": null,
  "source": {
-  "at": "2026-12-07T00:11:01+00:00",
+  "at": "2026-12-10T20:58:17+09:00",
   "in": 14,
   "via": "watch",
   "where": "chat://team/pin-node",
@@ -50,12 +51,12 @@
  },
  "status": "done",
  "submit": {
-  "at": "2026-12-07T05:11:02+00:00",
+  "at": "2026-12-11T01:58:19+09:00",
   "choice": "go",
   "draft": null,
   "hash": "5cc31bf4a06bfc5d24095d59d947f50ea47f8ec3ab237148123f689db4814176",
   "n": 16,
-  "sent_at": "2026-12-07T05:11:02+00:00"
+  "sent_at": "2026-12-11T01:58:19+09:00"
  },
  "submits": [
   16
@@ -67,5 +68,6 @@
  },
  "thread": [],
  "title": "Pin Node to 22 in CI",
- "why_now": "Pin Node to 22 in CI"
+ "why_now": "Pin Node to 22 in CI",
+ "why_person": "Pin Node to 22 in CI"
 }

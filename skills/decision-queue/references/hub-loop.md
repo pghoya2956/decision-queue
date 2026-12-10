@@ -86,6 +86,9 @@ When everything matches, decide where it goes (`proxy.md`, "Where to send"). If 
 - `queue ack <n>` up to the line handled. Never go backwards
 - Facts that happened once (the merged head, the link to a posted message) go into the current-values ledger (`ledger.current_values`)
 - If you made a promise to the person ("I will …"), write one line in the open-items ledger (`ledger.open_items`) and record `queue event promise - <body>` (`text`, and `ledger` with that line). `queue check` catches promises missing from the ledger
+- If a promise line was wrong (no `ledger`, the wrong text), record a new `queue event promise - <body>` with `of` set to the wrong line. The log is append-only, so this is the only way to correct it
+- When a promise is kept, or no longer owed, remove its ledger line and record `queue event kept - <body>` (`of` the promise line, `text` what happened)
+- Run `queue check`. Clear the problems your own lines caused before arming the wait: a card running without a result (look at its target value again, then record the result or halt it back to waiting), a promise missing from the ledger (add the line, or correct the promise with `of`), a kept promise still open (`kept`). Problems that need the person become a card. Do not end the turn with a problem you can clear
 - Arm the wait again
 
 ## 7 The message to the person

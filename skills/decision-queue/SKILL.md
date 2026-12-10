@@ -28,7 +28,8 @@ The tool's own output (order reasons, check codes, errors) is English. Write car
 - Right before running, compare the option hash, `target.observed` against the current value, and the safety rules for the card kind. If any differs, do not run, even if the result looks the same. Stop.
 - The tool stamps times. Do not write times into result text.
 - A card without a source (who asked, where, the `in` line) does not go in. A name written in a document is not a source.
-- A promise made to the person becomes a `promise` event plus one line in the open-items ledger.
+- A promise made to the person becomes a `promise` event plus one line in the open-items ledger. Correct it with a new `promise` that names it (`of`); close it with `kept` when it is kept or no longer owed.
+- Every card says why it reaches a person (`why_person`), and its recommended option says why it is recommended (`why`). `queue add` refuses a card without them.
 - The tool computes the order (`queue order`, `queue next`). The hub fills fields; it never picks the order.
 - Everything that does not reach the person (merged, handled by a rule, forwarded, noted, asked back, dropped) is still recorded as an event with its reason.
 - Rules come only from a delegation card the person submitted (`queue rule add`). Cards whose risk is external or irreversible still need a person's submit even when a rule matches.
@@ -44,7 +45,7 @@ The tool's own output (order reasons, check codes, errors) is English. Write car
 3. `ask` and `say` are classified by kind (question, decision, direction, feedback). When it cannot be decided for sure, ask back.
 4. A `submit`, or a `say` classified as a decision, runs after the pre-run comparison, or goes to the owning session.
 5. Record the result with its evidence and who ran it.
-6. `queue ack`, update the ledger, arm the wait again.
+6. `queue ack`, update the ledger, run `queue check` and clear the problems your own lines caused (a card running without a result, a promise missing from the ledger or already kept), then arm the wait again.
 7. Show the person one result line, one pressure line, and the one card from `queue next`. After the wait, `shown` and the status card are done, send the card as the last message of the turn.
 
 ## Reference map
@@ -78,5 +79,5 @@ The tool's own output (order reasons, check codes, errors) is English. Write car
 - [ ] `cursor` reached the last line handled this turn (`queue ack`)
 - [ ] `queue wait` is alive as a background command, and you did not say you were listening before it was
 - [ ] Every card that ran has a `result` with evidence and who ran it, and results from owning sessions were checked again with a verify command
-- [ ] Any promise sentence you sent has a `promise` line and an open-items ledger line
+- [ ] Any promise sentence you sent has a `promise` line and an open-items ledger line, and every kept promise has a `kept` line
 - [ ] The last message to the person carries one card

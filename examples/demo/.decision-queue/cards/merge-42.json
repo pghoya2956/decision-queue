@@ -1,13 +1,13 @@
 {
  "add_line": 8,
- "added_at": "2026-12-07T05:11:02+00:00",
+ "added_at": "2026-12-11T01:58:18+09:00",
  "also": [],
  "blocks": [],
  "conflict": null,
  "context": {
   "checked": [
    {
-    "at": "2026-12-07T05:11:02+00:00",
+    "at": "2026-12-11T01:58:18+09:00",
     "fact": "CI passed on the last commit",
     "how": "checks on PR #42"
    }
@@ -33,7 +33,8 @@
    "effect": "squash-merges PR #42 into main",
    "key": "merge",
    "label": "Squash and merge",
-   "recommended": true
+   "recommended": true,
+   "why": "Two approvals and green CI on the last commit"
   },
   {
    "effect": "merges after the load test results",
@@ -48,7 +49,7 @@
  "risk": "irreversible",
  "say_decision": null,
  "source": {
-  "at": "2026-12-07T03:36:01+00:00",
+  "at": "2026-12-11T00:23:17+09:00",
   "in": 7,
   "via": "watch",
   "where": "chat://team/merge-42",
@@ -64,5 +65,6 @@
  },
  "thread": [],
  "title": "Merge PR #42: per-key rate limiter",
- "why_now": "Approved by two reviewers, CI passed"
+ "why_now": "Approved by two reviewers, CI passed",
+ "why_person": "Merging to main ships with the next deploy, and the load test is still pending"
 }

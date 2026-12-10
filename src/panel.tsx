@@ -420,6 +420,7 @@ function Detail() {
   const working = read(busy)
   if (!c) return <Board />
   const opt = c.options.find((o) => o.key === picked)
+  const rec = c.options.find((o) => o.recommended)
   return (
     <Stack gap="sm">
       <Row justify="between">
@@ -432,6 +433,7 @@ function Detail() {
       <Card title={c.title} description={`${T().risky(label(T().kind, c.kind), label(T().risk, c.risk))}${c.who ? T().from(c.who, c.where) : ''}`}>
         <Stack gap="sm">
           {c.whyNow && <Text>{c.whyNow}</Text>}
+          {c.whyPerson && <Text>{T().whyPerson(c.whyPerson)}</Text>}
           {c.checked.length > 0 && (
             <Collapsible title={T().checked(c.checked.length)} defaultOpen>
               <Markdown content={c.checked.map((f) => `- ${md(f.fact)}${f.how ? `  \n  *${md(f.how)}*` : ''}`).join('\n')} />
@@ -455,6 +457,7 @@ function Detail() {
         options={c.options.map((o) => ({ value: o.key, label: `${o.key}. ${o.label}${o.recommended ? T().recommended : ''}` }))}
         onChange={(k) => set(choice, k)}
       />
+      {rec?.why && <Text muted size="sm">{T().whyRecommended(`${rec.key}. ${rec.label}`, rec.why)}</Text>}
       {opt && (
         <Callout tone="accent" icon="info" title={T().effect}>
           <Text size="sm">{opt.effect}</Text>

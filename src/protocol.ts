@@ -2,13 +2,16 @@
 export {}
 
 export type Fact = { fact: string; how: string }
-export type Option = { key: string; label: string; recommended: boolean; effect: string }
+/** why: why this option is recommended (empty on older cards and on options that are not recommended) */
+export type Option = { key: string; label: string; recommended: boolean; effect: string; why: string }
 export type Card = {
   id: string
   kind: string
   risk: string
   title: string
   whyNow: string
+  /** Why a person decides this and the hub cannot. Empty on cards from before 0.5.0 */
+  whyPerson: string
   who: string
   where: string
   quote: string

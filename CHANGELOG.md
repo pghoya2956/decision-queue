@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- A card says why it reaches a person. `why_person` (one line: the person was asked by name, it goes out under their name, it cannot be undone, it is a product or money call) and `why` on the recommended option (why it is recommended) are required on `queue add`. Both sit outside the option hashes, like the evidence, so adding or fixing them never cancels an approval. A refresh checks them only for the fields its patch has, so cards added before 0.5.0 still take evidence. In use, most questions sent back from the panel were "what does this mean", "why are you asking me" and "why is that recommended".
+- The panel shows both lines on an open card before anything is picked: "Why you decide" under the reason, and the recommended option's reason under the choices. Cards without them show neither line.
+- The card rules ask the hub to explain, in one plain sentence, any term the person may not know the first time it appears.
+- A promise can be corrected and closed. A new `promise` with `of` (an earlier open promise line) replaces it; `kept` with `of` closes it when it is kept or no longer owed. `queue check` compares only open promises with the ledger. Before, the append-only log left a corrected or kept promise reported as missing from the ledger for good.
+- The hub runs `queue check` after `ack` and clears the problems its own lines caused (a card running without a result, a promise missing from the ledger or already kept) before arming the wait again.
+
 ## 0.4.2
 
 - A queue in a folder project (an Orca project that is not a git repository) is named after its project. Before, it took the name of the folder one level above, because `workspace.list` gives such a workspace no project name. The worker now reads `project.list` (capability `workspace:read`, the same host API version as `includeStatus`) and names a queue, in order, by the project list's name, the workspace's project, the repository in its project id, the folder project's own name, and only then the folder above. Remote workspaces read the other machine's `orca project list --json` in the same ssh call and use the same order.

@@ -1,13 +1,13 @@
 {
  "add_line": 4,
- "added_at": "2026-12-07T05:11:02+00:00",
+ "added_at": "2026-12-11T01:58:18+09:00",
  "also": [],
  "blocks": [],
  "conflict": null,
  "context": {
   "checked": [
    {
-    "at": "2026-12-07T05:11:02+00:00",
+    "at": "2026-12-11T01:58:18+09:00",
     "fact": "the draft lists all 6 merged changes",
     "how": "compared with the 2.8 milestone"
    }
@@ -33,7 +33,8 @@
    "effect": "posts the drafted notes in the announcements channel",
    "key": "post",
    "label": "Post as drafted",
-   "recommended": true
+   "recommended": true,
+   "why": "The draft matches the 2.8 milestone, and support needs it today"
   },
   {
    "effect": "keeps the draft and posts after the docs update",
@@ -48,7 +49,7 @@
  "risk": "external",
  "say_decision": null,
  "source": {
-  "at": "2026-12-07T04:19:01+00:00",
+  "at": "2026-12-11T01:06:17+09:00",
   "in": 3,
   "via": "watch",
   "where": "chat://team/release-notes",
@@ -65,8 +66,9 @@
  "thread": [],
  "title": "Post the 2.8 release notes",
  "waiting": {
-  "since": "2026-12-07T04:19:01+00:00",
+  "since": "2026-12-11T01:06:17+09:00",
   "who": "support lead"
  },
- "why_now": "Support is answering questions about the new export button"
+ "why_now": "Support is answering questions about the new export button",
+ "why_person": "It goes out in the announcements channel under your name"
 }

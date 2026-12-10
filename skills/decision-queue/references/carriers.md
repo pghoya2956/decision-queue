@@ -70,7 +70,7 @@ Queue folders are not synced between machines. When the person attaches this mac
 
 Send the one card from `queue next` in one message. Arm the wait again, record `queue event shown <id>` (with the `hashes` `queue next` gave), update the Orca status card, and then send the card as the last message of the turn. Terminals fold text before a tool call into one line, so a card written before a tool call goes unseen. One card per message.
 
-The message is one result line, one pressure line, then the card. Inside the card follow the order in `card.md`, "Layout of one card" (why now → what to approve → evidence → options); previews are listed as paths only.
+The message is one result line, one pressure line, then the card. Inside the card follow the order in `card.md`, "Layout of one card" (why now and why you → what to approve → evidence → options with the reason for the recommendation); previews are listed as paths only.
 
 ```text
 Just now: PR merge card done (run by the hub, evidence link)
@@ -78,6 +78,7 @@ pressure: 3 decisions only a human can make, 2 sessions blocked, 1 people waitin
 
 [1/3 Due soon] Confirm the config value before the deploy
 Why now: 1h 30m left until the 19:05 deploy. The deploy session is blocked waiting for this decision.
+Why you: the customer asked you to pick the value.
 Request: customer contact, chat://support/123, 16:55
 Approve: deploy with config value A (target deploy#42, seen value o1)
 Evidence
@@ -86,7 +87,7 @@ Evidence
   source: "Please set it to A before the deploy"
   preview: captures/deploy-42.png
   past decisions: same target on 11/30 "hold"
-Options (recommended a)
+Options (recommended a: A passed on staging and B has no test yet)
   a Go: deploy as is
   b Hold: put off to next week
 How to answer: "a", "b", or a question

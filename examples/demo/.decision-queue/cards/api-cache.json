@@ -1,6 +1,6 @@
 {
  "add_line": 2,
- "added_at": "2026-12-07T05:11:02+00:00",
+ "added_at": "2026-12-11T01:58:17+09:00",
  "also": [],
  "blocks": [
   "load-test"
@@ -9,12 +9,12 @@
  "context": {
   "checked": [
    {
-    "at": "2026-12-07T05:11:02+00:00",
+    "at": "2026-12-11T01:58:17+09:00",
     "fact": "p95 of /v1/search is 840 ms at 200 rps",
     "how": "load test report from last week"
    },
    {
-    "at": "2026-12-07T05:11:02+00:00",
+    "at": "2026-12-11T01:58:17+09:00",
     "fact": "72% of search calls repeat a query from the last 10 minutes",
     "how": "access log sample, 50k requests"
    }
@@ -31,7 +31,7 @@
  },
  "context_updated": null,
  "due": {
-  "at": "2026-12-07T06:01:01+00:00",
+  "at": "2026-12-11T02:48:17+09:00",
   "from": "The load test starts at 18:00 and the cache has to be decided before the config freeze",
   "what": "load test"
  },
@@ -43,7 +43,7 @@
  },
  "history": [
   {
-   "at": "2026-12-07T05:11:02+00:00",
+   "at": "2026-12-11T01:58:19+09:00",
    "choice": "Pin Node to 22 in CI",
    "id": "pin-node",
    "outcome": "done",
@@ -60,7 +60,8 @@
    "effect": "adds a Redis cache in front of /v1/search with a 5 minute TTL",
    "key": "redis",
    "label": "Add Redis, 5 min TTL",
-   "recommended": true
+   "recommended": true,
+   "why": "72% of searches repeat within 10 minutes, so a 5 minute TTL takes most of the load the test will hit"
   },
   {
    "effect": "adds a 60 s in-memory cache in each API instance, no new service",
@@ -80,7 +81,7 @@
  "risk": "internal",
  "say_decision": null,
  "source": {
-  "at": "2026-12-07T04:36:01+00:00",
+  "at": "2026-12-11T01:23:17+09:00",
   "in": 1,
   "via": "watch",
   "where": "chat://team/api-cache",
@@ -96,5 +97,6 @@
  },
  "thread": [],
  "title": "API response cache: Redis or not",
- "why_now": "The load test starts at 18:00 and the cache has to be decided before the config freeze"
+ "why_now": "The load test starts at 18:00 and the cache has to be decided before the config freeze",
+ "why_person": "Accepting search results up to 5 minutes stale is a product call, not a code call"
 }

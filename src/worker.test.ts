@@ -164,6 +164,18 @@ test('finds queue projects, reads cards, and sends submits and questions through
   }
 })
 
+test('toCard carries why_person and the option why; older cards without them read as empty', () => {
+  const c = main.toCard({
+    id: 'c1', why_person: 'the owner asked you',
+    options: [{ key: 'a', label: 'Go', effect: 'go', recommended: true, why: 'checked twice' }, { key: 'b', label: 'Stop', effect: 'stop' }]
+  })
+  assert.equal(c.whyPerson, 'the owner asked you')
+  assert.deepEqual(c.options.map((o) => o.why), ['checked twice', ''])
+  const old = main.toCard({ id: 'c0', options: [{ key: 'a', label: 'Go', effect: 'go', recommended: true }] })
+  assert.equal(old.whyPerson, '')
+  assert.equal(old.options[0]!.why, '')
+})
+
 test('cache: only the decision-queue marketplace counts, highest numeric version first', () => {
   const at = (root: string, mkt: string, plugin: string, v: string) => `${root}/plugins/cache/${mkt}/${plugin}/${v}/skills/decision-queue/scripts/queue.py`
   const dq = (root: string, v: string) => at(root, 'decision-queue', 'decision-queue', v)

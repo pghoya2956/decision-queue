@@ -3,6 +3,7 @@
  "kind": "choice",
  "risk": "internal",
  "title": "Raise the batch retry count to 5?",
+ "why_person": "Changing a production batch setting is the ops contact's request to a person",
  "why_now": "The ops contact is waiting for the batch setting",
  "source": {
   "who": "ops contact",
@@ -15,7 +16,8 @@
    "key": "five",
    "label": "Raise to 5",
    "effect": "runs scripts/set-retry.sh 5 once",
-   "recommended": true
+   "recommended": true,
+   "why": "The ops contact asked for 5, and the script changes only this value"
   },
   {
    "key": "keep",
