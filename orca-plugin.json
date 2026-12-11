@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "decision-queue",
   "name": "Decision Queue",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Shows the human decisions an agent hub has queued, one card at a time in the sidebar, and submits your choice straight to the queue tool. The panel of the decision-queue skill for Claude Code and Codex.",
   "author": {
     "name": "pghoya2956",

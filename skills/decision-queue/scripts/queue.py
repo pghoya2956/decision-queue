@@ -462,11 +462,20 @@ def pressure_line(p):
 _CHAIN_WARNED = []  # build warns about a broken chain once per process
 
 
+def _void_accepted(st, c, *decisions):
+    """A decision that no longer stands (voided by a changed hash, a conflicting choice or a halt) stops settling the
+    refused terminal decisions before it. A decision that ran stays in st["accepted"] even if the card reopens"""
+    acc = st["accepted"].get(c["id"])
+    for d in decisions:
+        if acc and d and d.get("n") in acc:
+            acc.remove(d["n"])
+
+
 def build(lines, cfg):
     """Rebuild cards, inputs, rules and check material from the event lines. Does not depend on the clock"""
     st = {"cards": {}, "inputs": {}, "rules": {}, "chain": [], "events": [], "src": {}, "changed": {},
           "corrections": [], "suggest": {}, "promises": [], "promise_closed": {}, "autos": [], "forwards": [],
-          "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": [],
+          "watch": {}, "repeat": cfg["repeat"], "submit_issues": [], "unauth": [], "say_issues": [], "accepted": {},
           "id_issues": [], "line_issues": []}
     cards, inputs, rules = st["cards"], st["inputs"], st["rules"]
     prev = None
@@ -571,6 +580,8 @@ def build(lines, cfg):
                     c[k] = v
             sd = c.get("say_decision")
             if sd and say_issue(c, sd) is not None:  # A changed hash voids a terminal decision
+                if c["status"] == "waiting":  # The tool refreshes only waiting cards; a line inserted outside it does not void a decision that ran
+                    _void_accepted(st, c, sd)
                 c["say_decision"] = None
             if e.get("context_only"):
                 c["context_updated"] = at
@@ -609,12 +620,14 @@ def build(lines, cfg):
                                                  "why": f"different choice ({e.get('choice')}): {taken['choice']} is already in progress, so the hub asks again"})
                         c["conflict"] = {"n": n, "choice": e.get("choice"), "at": at}
                         if c["status"] == "waiting":
+                            _void_accepted(st, c, c.get("say_decision"))
                             c["say_decision"] = None
                 else:
                     issue = say_issue(c, e)
                     if issue is None:
                         c["say_decision"] = {"n": n, "choice": e.get("choice"), "hash": e.get("hash"), "at": at}
                         c["conflict"] = None
+                        st["accepted"].setdefault(c["id"], []).append(n)
                     else:
                         st["say_issues"].append({"n": n, "id": c["id"], "why": issue})
         elif t == "submit":
@@ -631,11 +644,13 @@ def build(lines, cfg):
                 c["submits"].append(n)
                 c["pinned"] = None
                 c["conflict"] = None
+                st["accepted"].setdefault(c["id"], []).append(n)
             else:
                 st["submit_issues"].append({"n": n, "id": c["id"], "why": issue})
                 if issue.startswith("different choice"):
                     c["conflict"] = {"n": n, "choice": e.get("choice"), "at": at}
                     if c["status"] == "waiting":  # A submit different from the terminal decision: run neither and ask again
+                        _void_accepted(st, c, c.get("say_decision"))
                         c["say_decision"] = None
         elif t == "received":
             if c["status"] == "submitted":
@@ -656,6 +671,7 @@ def build(lines, cfg):
             c["reopened"] = None
             if oc == HALTED:
                 c["result"]["stop"] = True
+                _void_accepted(st, c, c.get("submit"), c.get("say_decision"))
                 c["submit"], c["say_decision"], c["conflict"] = None, None, None
                 c.pop("shown", None)
         elif t == "mark":
@@ -1428,6 +1444,10 @@ def do_check(q, notes=None):
     for x in st["submit_issues"]:
         add("submit", x["id"] or "-", f"{x['why'].split(':')[0]}: line {x['n']}. {x['why']}")
     for x in st["say_issues"]:
+        # A refused terminal decision is settled once a later decision on the same card was accepted (the hub showed
+        # the card again and asked again, as it should). The line stays in the log as history
+        if any(m > x["n"] for m in st["accepted"].get(x["id"], [])):
+            continue
         add("decision", x["id"], f"say not counted as a decision: line {x['n']}. {x['why']}")
     for x in st["unauth"]:
         add("no-submit", x["id"], f"{x['type']} written without a submit or say decision: line {x['n']}")
@@ -2314,6 +2334,45 @@ def self_test(keep=None):
                                         {"key": "b", "label": "No", "effect": "stop"}])
         r2 = add(p, no_rec)
         return (r1.returncode == 1 and "why" in r1.stdout + r1.stderr and r2.returncode == 0), (r1.stdout, r2.stderr)
+
+    @case("say-not-counted-clears-after-a-later-accepted-decision")
+    def _():
+        # A terminal decision refused for a missing shown record stays in the log. Once the hub showed the card and a
+        # later decision on the same card counted, the refused line is history, not a problem left to fix
+        p = proj()
+        n = qin(p)
+        add(p, card("s1", n))
+        h = copy_of(p, "s1")["hashes"]["a"]
+        early = ev(p, "say", "s1", {"kind": "decision", "sure": True, "choice": "a", "hash": h, "text": "a"})
+        _, before = checks(p)
+        ev(p, "shown", "s1", {"hashes": copy_of(p, "s1")["hashes"]})
+        ev(p, "say", "s1", {"kind": "decision", "sure": True, "choice": "a", "hash": h, "text": "a"})
+        _, after = checks(p)
+        # A refused line on a card with no later accepted decision still shows
+        n2 = qin(p)
+        add(p, card("s2", n2))
+        ev(p, "say", "s2", {"kind": "decision", "sure": True, "choice": "a", "hash": copy_of(p, "s2")["hashes"]["a"], "text": "a"})
+        _, other = checks(p)
+        dec = lambda probs, cid: [x for x in probs if x[1] == "decision" and x[2] == cid]
+        return (early.returncode == 0 and dec(before, "s1") and not dec(after, "s1") and dec(other, "s2")), (before, after, other)
+
+    @case("say-not-counted-shows-again-when-the-later-decision-is-voided")
+    def _():
+        # The later decision hides the refused line only while it stands. A refresh that changes the hashes voids it,
+        # and the card has no valid decision again
+        p = proj()
+        n = qin(p)
+        add(p, card("s3", n))
+        h = copy_of(p, "s3")["hashes"]["a"]
+        ev(p, "say", "s3", {"kind": "decision", "sure": True, "choice": "a", "hash": h, "text": "a"})
+        ev(p, "shown", "s3", {"hashes": copy_of(p, "s3")["hashes"]})
+        ev(p, "say", "s3", {"kind": "decision", "sure": True, "choice": "a", "hash": h, "text": "a"})
+        _, mid = checks(p)
+        r = ev(p, "refresh", "s3", {"patch": {"options": [{"key": "a", "label": "Yes", "effect": "go now", "recommended": True, "why": "checked"},
+                                                         {"key": "b", "label": "No", "effect": "stop"}]}, "text": "effect changed"})
+        _, after = checks(p)
+        dec = lambda probs: [x for x in probs if x[1] == "decision" and x[2] == "s3"]
+        return r.returncode == 0 and not dec(mid) and dec(after), (r.stderr, mid, after)
 
     @case("refresh-older-card-without-why-fields")
     def _():

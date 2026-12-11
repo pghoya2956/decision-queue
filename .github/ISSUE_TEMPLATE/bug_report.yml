@@ -51,4 +51,4 @@ body:
     id: plugin
     attributes:
       label: Decision Queue version
-      placeholder: 0.4.2
+      placeholder: 0.5.1

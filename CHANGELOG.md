@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- `queue check` no longer reports a terminal decision refused as "not counted" (no shown record, a stale hash) while a later decision on the same card stands (accepted and not voided by a changed hash, a conflicting choice or a halt). A decision that ran keeps settling it after the card reopens. Before, the append-only log kept such a line as a problem for good, even after the hub showed the card again, asked again and ran the card.
+
 ## 0.5.0
 
 - A card says why it reaches a person. `why_person` (one line: the person was asked by name, it goes out under their name, it cannot be undone, it is a product or money call) and `why` on the recommended option (why it is recommended) are required on `queue add`. Both sit outside the option hashes, like the evidence, so adding or fixing them never cancels an approval. A refresh checks them only for the fields its patch has, so cards added before 0.5.0 still take evidence. In use, most questions sent back from the panel were "what does this mean", "why are you asking me" and "why is that recommended".
