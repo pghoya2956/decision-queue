@@ -231,15 +231,16 @@ test('when the queue tool is missing, the empty screen shows the two install lin
 })
 
 /** Two queues (app in w1, api in w2) and a workspace w3 with none. ctx is what workspace.readContext answers */
-function twoQueues(ctx: { id: string }, extra: any[] = []) {
+function twoQueues(ctx: { id: string; worker?: string }, extra: any[] = []) {
   const projectOf: Record<string, string> = { w1: 'p1', w2: 'p2', w3: 'p3' }
   const Q = (root: string, name: string, project: string, hasLog = true) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog })
   const V = (root: string, title: string) => ({ root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', title)], others: [], listening: true, error: '' })
   return mockHost({
-    results: { 'workspace.readContext': () => ({ workspaceId: ctx.id, branch: 'b', displayName: ctx.id, terminals: [] }) },
+    results: { 'workspace.readContext': () => ({ ...(ctx.id ? { workspaceId: ctx.id } : {}), branch: 'b', displayName: ctx.id, terminals: [] }) },
     requests: {
       'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2'), ...extra], sessions: [], focusProject: projectOf[input?.focus] ?? '' }),
       'dq.view': (input: any) => (input.root === '/a' ? V('/a', 'App card') : input.root === '/c' ? V('/c', 'Web card') : V('/b', 'API card')),
+      'dq.focus': () => ({ id: ctx.worker ?? ctx.id }),
       'dq.submit': () => ({ ok: true, message: 'Sent.' })
     }
   })
@@ -265,8 +266,8 @@ test('a queue picked under Other projects stays picked after the panel reopens',
   await third.unmount()
 })
 
-const STALE_EN = "Orca isn't reporting the workspace you're viewing, so this is the queue you picked last."
-const STALE_KO = 'Orca 가 지금 보는 작업 공간을 알려 주지 않아 마지막에 고른 큐를 보입니다.'
+const STALE_EN = 'This is the queue you picked. It may not belong to the workspace in view.'
+const STALE_KO = '직접 고른 큐입니다. 지금 보는 작업 공간의 큐가 아닐 수 있습니다.'
 
 test('a focus change follows the workspace: its queue, or the no-queue screen, and forgets the pick', async () => {
   const ctx = { id: 'w1' }
@@ -401,6 +402,189 @@ test('workspace.changed without a workspaceId reads the context again', async ()
   await view.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } as any })
   assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+// A desktop paired to another Orca: the panel's own context has no workspaceId, the worker's has it (stablyai/orca#40723)
+const PAIRED = { context: { branch: 'b', displayName: '', terminals: [] } as any }
+
+test('on a paired desktop the open panel follows the workspace the worker reads', async () => {
+  const ctx = { id: '', worker: 'w1' }
+  const h = twoQueues(ctx)
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
+  // The panel's own event arrives without an id
+  ctx.worker = 'w2'
+  await view.emit('workspace.changed', PAIRED)
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  // Or it does not arrive at all, and only the worker says the workspace changed
+  ctx.worker = 'w3'
+  await view.post('dq.focus', {})
+  assert.ok(view.find({ type: 'EmptyState', label: 'This project has no decision queue' }), view.summary().join(' | '))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('on a paired desktop a pick stays until the workspace changes, also across reopening', async () => {
+  const ctx = { id: '', worker: 'w1' }
+  const h = twoQueues(ctx)
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'api' })
+  await view.post('dq.focus', {})
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+  const same = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(same.find({ type: 'ListItem', label: 'API card' }), same.summary().join(' | '))
+  await same.unmount()
+  ctx.worker = 'w3'
+  const moved = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(moved.find({ type: 'EmptyState', label: 'This project has no decision queue' }), moved.summary().join(' | '))
+  await moved.unmount()
+})
+
+test('when the panel has its own id, the worker id is not used', async () => {
+  // The two can name one workspace in different forms; mixing them would read as a change and drop the pick
+  const ctx = { id: 'w1', worker: 'repo::/w1' }
+  const view = await mount(panel, { host: twoQueues(ctx), locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'api' })
+  await view.post('dq.focus', {})
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+})
+
+test('a slow answer about an earlier workspace does not undo a later one', async () => {
+  const waits: ((v: { id: string }) => void)[] = []
+  let hold = false
+  const Q = (root: string, name: string, project: string) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog: true })
+  const h = mockHost({
+    results: { 'workspace.readContext': { branch: 'b', displayName: '', terminals: [] } },
+    requests: {
+      'dq.focus': () => (hold ? new Promise<{ id: string }>((r) => waits.push(r)) : { id: 'w3' }),
+      'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2')], sessions: [], focusProject: input?.focus === 'w1' ? 'p1' : input?.focus === 'w2' ? 'p2' : '' }),
+      'dq.view': (input: any) => ({ root: input.root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', input.root === '/a' ? 'App card' : 'API card')], others: [], listening: true, error: '' })
+    }
+  })
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  hold = true
+  const one = view.emit('workspace.changed', PAIRED)
+  const two = view.emit('workspace.changed', PAIRED)
+  for (let i = 0; i < 50 && waits.length < 2; i++) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(waits.length, 2)
+  waits[1]!({ id: 'w2' })
+  await new Promise((r) => setTimeout(r, 20))
+  waits[0]!({ id: 'w1' })
+  await Promise.all([one, two])
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+})
+
+/** Two queues and w3 without one; dq.view and dq.focus answer when the test says so */
+function slowHost(focus: () => unknown, viewOf: (root: string, answer: () => unknown) => unknown, listOf = (_focus: string, answer: () => unknown): unknown => answer()) {
+  const Q = (root: string, name: string, project: string) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog: true })
+  return mockHost({
+    results: { 'workspace.readContext': { branch: 'b', displayName: '', terminals: [] } },
+    requests: {
+      'dq.focus': focus as any,
+      'dq.list': ((input: any) => listOf(input?.focus ?? '', () => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2')], sessions: [], focusProject: input?.focus === 'w1' ? 'p1' : input?.focus === 'w2' ? 'p2' : '' }))) as any,
+      'dq.view': ((input: any) => viewOf(input.root, () => ({ root: input.root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', input.root === '/a' ? 'App card' : 'API card')], others: [], listening: true, error: '' }))) as any
+    }
+  })
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+test('cards of the queue left behind never show under another queue', async () => {
+  let id = 'w3'
+  let release = () => {}
+  const h = slowHost(() => ({ id }), (root, answer) => (root === '/a' ? new Promise((r) => (release = () => r(answer()))) : answer()))
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  id = 'w1'
+  const one = view.emit('workspace.changed', PAIRED)
+  await wait(40)
+  assert.equal(view.find({ type: 'ListItem', label: 'App card' }), null)
+  id = 'w2'
+  const two = view.emit('workspace.changed', PAIRED)
+  await wait(40)
+  release()
+  await Promise.all([one, two])
+  assert.ok(view.find({ type: 'Heading', text: 'api' }), view.summary().join(' | '))
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  assert.equal(view.find({ type: 'ListItem', label: 'App card' }), null)
+  // While the next queue's cards are still loading, the cards on screen are not the ones left behind
+  id = 'w1'
+  const three = view.emit('workspace.changed', PAIRED)
+  await wait(40)
+  assert.ok(view.find({ type: 'Heading', text: 'app' }), view.summary().join(' | '))
+  assert.equal(view.find({ type: 'ListItem', label: 'API card' }), null)
+  // Loading, not "nothing for you"
+  assert.ok(view.find({ type: 'Spinner' }), view.summary().join(' | '))
+  assert.equal(view.find({ type: 'EmptyState' }), null)
+  release()
+  await three
+  await view.settled()
+  assert.ok(view.find({ type: 'ListItem', label: 'App card' }), view.summary().join(' | '))
+  await view.unmount()
+})
+
+test('when the panel fails to read its own context, the worker id does not stand in for it', async () => {
+  // The same workspace under the worker's name for it: taking it would read as a change and drop the pick
+  let fail = false
+  const Q = (root: string, name: string, project: string) => ({ root, name, project, front: 1, working: 0, done: 0, listening: true, error: '', hasLog: true })
+  const h = mockHost({
+    results: {
+      'workspace.readContext': () => {
+        if (fail) throw new Error('not now')
+        return { workspaceId: 'w1', branch: 'b', displayName: 'w1', terminals: [] }
+      }
+    },
+    requests: {
+      'dq.focus': () => ({ id: 'repo::/w1' }),
+      'dq.list': (input: any) => ({ queues: [Q('/a', 'app', 'p1'), Q('/b', 'api', 'p2')], sessions: [], focusProject: input?.focus === 'w1' ? 'p1' : '' }),
+      'dq.view': (input: any) => ({ root: input.root, flow: { in: 1, reduced: 0, front: 1, working: 0, done: 0 }, cards: [CARD('c1', input.root === '/a' ? 'App card' : 'API card')], others: [], listening: true, error: '' })
+    }
+  })
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  await view.press({ type: 'ListItem', label: 'api' })
+  fail = true
+  await view.post('dq.focus', {})
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+  const again = await mount(panel, { host: h, locale: 'en-US' })
+  assert.ok(again.find({ type: 'ListItem', label: 'API card' }), again.summary().join(' | '))
+  await again.unmount()
+})
+
+test('a slow queue list for an earlier workspace does not undo a later one', async () => {
+  let id = 'w3'
+  let release = () => {}
+  const h = slowHost(() => ({ id }), (_root, answer) => answer(),
+    (focus, answer) => (focus === 'w1' ? new Promise((r) => (release = () => r(answer()))) : answer()))
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  id = 'w1'
+  const one = view.emit('workspace.changed', PAIRED)
+  await wait(40)
+  id = 'w2'
+  const two = view.emit('workspace.changed', PAIRED)
+  await wait(40)
+  release()
+  await Promise.all([one, two])
+  await view.settled()
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
+  await view.unmount()
+})
+
+test('a later check that finds no id does not drop an earlier answer', async () => {
+  let n = 0
+  const h = slowHost(() => {
+    n++
+    if (n === 1) return { id: 'w3' }
+    if (n === 2) return wait(30).then(() => ({ id: 'w2' }))
+    return { id: '' }
+  }, (_root, answer) => answer())
+  const view = await mount(panel, { host: h, locale: 'en-US' })
+  await Promise.all([view.emit('workspace.changed', PAIRED), view.emit('workspace.changed', PAIRED)])
+  await wait(60)
+  await view.settled()
+  assert.ok(view.find({ type: 'ListItem', label: 'API card' }), view.summary().join(' | '))
   await view.unmount()
 })
 

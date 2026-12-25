@@ -77,6 +77,8 @@ declare module 'orca' {
         language?: string
       }
     }
+    /** The workspace id in view as the worker reads it (empty if unknown), for a panel whose own context has no id */
+    'dq.focus': { output: { id: string } }
     /** Write the "SSH target for remote workspaces" setting and find workspaces again */
     'dq.setSsh': { input: { ssh: string } & LangInput; output: { ok: boolean; message: string } }
     /** The cards in front of the person for one queue */
@@ -96,5 +98,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     /** The queue log changed */
     'dq.changed': { root: string }
+    /** The workspace in view changed, as the worker sees it */
+    'dq.focus': Record<string, never>
   }
 }

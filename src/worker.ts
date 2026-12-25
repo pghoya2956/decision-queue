@@ -615,12 +615,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { root: hit?.id ?? '', remote }
   }
 
+  const idInView = async () => text((await orca.host.call('workspace.readContext', undefined).catch(() => null))?.workspaceId)
+  orca.panels.handle('dq.focus', async () => ({ id: await idInView() }))
+  // The event also fires when terminals open, close or are renamed: tell the panel only when the workspace changes
+  let told = ''
+  const focusSub = orca.events.on('workspace.changed', async ({ context }) => {
+    const id = text(context?.workspaceId) || (await idInView())
+    if (id && id === told) return
+    told = id
+    orca.panels.post('dq.focus', {})
+  })
+  stops.push(() => focusSub.dispose())
+
   orca.panels.handle('dq.list', async (input) => {
     hear(input)
     await tick()
     const fromPanel = text((input as { focus?: string } | undefined)?.focus)
-    const own = await orca.host.call('workspace.readContext', undefined).catch(() => null)
-    const ids = [...new Set([fromPanel, text(own?.workspaceId)].filter(Boolean))]
+    const ids = [...new Set([fromPanel, await idInView()].filter(Boolean))]
     let focusProject = ''
     let focusRoot = ''
     let focusRemote = false

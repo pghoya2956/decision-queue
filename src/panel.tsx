@@ -52,8 +52,8 @@ const remoteSsh = atom('')
 const sshDraft = atom('')
 /**
  * The queue picked under Other projects, kept in the plugin's storage so it survives closing the panel.
- * Paired Orca hosts may not report focus changes, so the pick stays while the workspace id stays the same, and is
- * dropped when the id really changes (or the person goes back to the project in view)
+ * The pick stays while the workspace id stays the same, and is dropped when the id really changes (or the person
+ * goes back to the project in view)
  */
 const pinned = atom('')
 /**
@@ -99,8 +99,14 @@ const question = atom('')
 const note = atom<{ ok: boolean; text: string } | null>(null)
 const busy = atom(false)
 
+/** Count the requests, so an answer that arrives after a later request is dropped */
+let listTurn = 0
+let viewTurn = 0
+
 async function loadList(): Promise<void> {
+  const turn = ++listTurn
   const r = await plugin.request('dq.list', { focus: read(focus), lang: curLang() })
+  if (turn !== listTurn) return
   set(langSetting, r.language ?? '')
   set(queues, r.queues)
   set(sessions, r.sessions)
@@ -112,17 +118,39 @@ async function loadList(): Promise<void> {
     r.queues.find((q) => r.focusRoot && q.root === r.focusRoot) ?? r.queues.find((q) => q.project && q.project === r.focusProject)
   set(focusRoot, byFocus?.root ?? '')
   const pick = r.queues.find((q) => q.root === read(pinned)) ?? byFocus
-  if (pick?.root !== read(root)) set(open, '')
+  if ((pick?.root ?? '') !== read(root)) {
+    // Never show the cards of the queue left behind under the new queue's name
+    set(open, '')
+    set(view, null)
+  }
   set(root, pick?.root ?? '')
   await loadView()
 }
 
-/** Paired Orca hosts can send workspace.changed without a workspaceId: then read the context again and judge by that */
+/**
+ * The workspace id in view. On a desktop paired to another Orca the panel's context has no id (stablyai/orca#40723)
+ * but the worker's does, so ask the worker then. Only then: the two can name one workspace in different forms
+ */
+async function idInView(given = ''): Promise<string> {
+  if (given) return given
+  try {
+    const own = (await host.call('workspace.readContext'))?.workspaceId
+    return own || (await plugin.request('dq.focus')).id
+  } catch {
+    // A failed read is not "no id": nothing is known, so nothing changes
+    return ''
+  }
+}
+
+/** Focus checks started, and the latest one that found an id: a slow answer never undoes a later one */
+let focusTurn = 0
+let focusDone = 0
 async function onFocus(context: { workspaceId?: string } | null): Promise<void> {
-  let id = context?.workspaceId ?? ''
-  if (!id) id = (await host.call('workspace.readContext').catch(() => null))?.workspaceId ?? ''
-  if (!id) return
+  const turn = ++focusTurn
+  const id = await idInView(context?.workspaceId)
   await ready
+  if (!id || turn < focusDone) return
+  focusDone = turn
   if (id === read(lastSeen)) {
     // The same id as before (say the first read failed): not a change, but now the panel knows it
     if (id === read(focus)) return
@@ -146,12 +174,14 @@ function pick(root: string): Promise<void> {
 }
 
 async function loadView(): Promise<void> {
+  const turn = ++viewTurn
   const r = read(root)
   if (!r) {
     set(view, null)
     return
   }
   const v = await plugin.request('dq.view', { root: r, lang: curLang() })
+  if (turn !== viewTurn) return
   set(view, v)
   // If the open card left the front (after a submit), go back to the board
   if (read(open) && !v.cards.some((c) => c.id === read(open))) set(open, '')
@@ -224,15 +254,11 @@ export function setup(ctx: PanelContext): void {
   set(note, null)
   ctx.subscriptions.push(plugin.on('dq.changed', () => void loadList()))
   ctx.subscriptions.push(on('workspace.changed', (e) => void onFocus(e.context)))
+  ctx.subscriptions.push(plugin.on('dq.focus', () => void onFocus(null)))
   ready = (async () => {
-    const [saved, seen, c] = await Promise.all([
-      stored(PIN_KEY),
-      stored(FOCUS_KEY),
-      host.call('workspace.readContext').catch(() => null)
-    ])
+    const [saved, seen, id] = await Promise.all([stored(PIN_KEY), stored(FOCUS_KEY), idInView()])
     set(pinned, saved)
     set(lastSeen, seen)
-    const id = c?.workspaceId ?? ''
     // The first id after opening is the baseline. It is a change only when it differs from the id last seen
     if (id && seen && id !== seen) moveFocus(id)
     else if (id) seeFocus(id)
@@ -335,17 +361,19 @@ function Board() {
   const cards = v?.cards ?? []
   const working = (v?.others ?? []).filter((r) => WORKING.has(r.status))
   const finished = (v?.others ?? []).filter((r) => !WORKING.has(r.status))
-  // A kept pick (focus unknown) lists the other queues right under the line saying why, open, so moving is one press
+  // A kept pick lists the other queues right under the line saying why, open, so moving is one press
   const kept = !!read(pinned) && read(root) === read(pinned) && read(root) !== read(focusRoot)
   return (
     <Stack gap="md">
       <Row justify="between">
         <Heading>{qs.find((x) => x.root === read(root))?.name ?? T().board}</Heading>
-        <Row gap="xs">
-          <Badge tone={cards.length ? 'warning' : 'success'}>{T().myTurn(cards.length)}</Badge>
-          <Badge tone="accent">{T().working(working.length)}</Badge>
-          <Badge>{T().finished(finished.length)}</Badge>
-        </Row>
+        {v && (
+          <Row gap="xs">
+            <Badge tone={cards.length ? 'warning' : 'success'}>{T().myTurn(cards.length)}</Badge>
+            <Badge tone="accent">{T().working(working.length)}</Badge>
+            <Badge>{T().finished(finished.length)}</Badge>
+          </Row>
+        )}
       </Row>
       {kept && (
         <Stack gap="xs">
@@ -367,7 +395,9 @@ function Board() {
         </List>
         </Stack>
       )}
-      {v?.missingTool ? (
+      {!v ? (
+        <Spinner label={T().loading} />
+      ) : v.missingTool ? (
         <InstallHint />
       ) : cards.length === 0 ? (
         <EmptyState title={T().noCards} description={T().noCardsHint} icon="check" />

@@ -363,6 +363,40 @@ test('with an empty panel focus, the worker reads the workspace itself and match
   }
 })
 
+test('the worker tells the panel when the workspace in view changes, once per change, and answers which one it is', async () => {
+  let id = 'repo-b::/w/one'
+  const context = () => ({ workspaceId: id, branch: 'b', displayName: '', terminals: [] })
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'notifications:show'],
+    settings: { tool: '', uv: '', remoteSsh: '', extraRoots: '' },
+    results: { 'workspace.list': { workspaces: [], truncated: false }, 'workspace.readContext': context, ...STATUS }
+  })
+  const worker = await mountWorker(main, { host })
+  const told = () => worker.posts.filter((p) => p.event === 'dq.focus').length
+  try {
+    await worker.emit('workspace.changed', { context: context() })
+    assert.equal(told(), 1)
+    // The event also fires when terminals open, close or are renamed: the same workspace is not told again
+    await worker.emit('workspace.changed', { context: context() })
+    assert.equal(told(), 1)
+    id = 'repo-b::/w/two'
+    await worker.emit('workspace.changed', { context: context() })
+    assert.equal(told(), 2)
+    assert.deepEqual(await worker.request('dq.focus', undefined as any), { id: 'repo-b::/w/two' })
+    // An event without an id: the worker reads the context, and tells the panel when even that has none
+    id = 'repo-b::/w/three'
+    await worker.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } })
+    assert.equal(told(), 3)
+    id = ''
+    await worker.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } })
+    await worker.emit('workspace.changed', { context: { branch: 'b', displayName: '', terminals: [] } })
+    assert.equal(told(), 5)
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('a local queue matches by a local list id or the CLI form <local project id>::<path>, not by the same path under another repoId', async () => {
   const root = await project(false)
   const tool = join(root, 'fake_queue.py')

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- On a desktop paired to another Orca, the open panel follows the workspace in view. Orca gives a panel no `workspaceId` for a paired workspace (stablyai/orca#40723), so the panel now asks its worker, which has it, and the worker tells the panel when the workspace changes (new `workspace.changed` event entry, no new capability). Before, the panel stayed on the previous workspace's queue until it was reopened.
+- When you switch quickly, a slow answer for the queue you left no longer puts its cards under the new queue's name. While the new queue loads, the panel says so.
+- The dim line above a kept pick no longer says that Orca isn't reporting the workspace in view, which is not true on current versions. It says that this is the queue you picked.
+
 ## 0.5.1
 
 - `queue check` no longer reports a terminal decision refused as "not counted" (no shown record, a stale hash) while a later decision on the same card stands (accepted and not voided by a changed hash, a conflicting choice or a halt). A decision that ran keeps settling it after the card reopens. Before, the append-only log kept such a line as a problem for good, even after the hub showed the card again, asked again and ran the card.
